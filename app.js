@@ -1,0 +1,322 @@
+"use strict";
+{
+  const $ = id => document.getElementById(id);
+  const MENU_LIST = [
+    ["d1", "1", "날짜", "<b>'26 12 20</b> 날짜만"],
+    ["d2", "2", "바디+날짜", "윗줄 <b>D3S</b>, 아랫줄 날짜"],
+    ["d3", "3", "셔속F+날짜", "윗줄 <b>1/200 F1.8</b>, 아랫줄 날짜"],
+    ["d4", "4", "초점거리+셔속F+날짜", "윗줄 <b>35MM 1/200 F1.8</b>, 아랫줄 날짜"],
+    ["d5", "5", "바디+셔속F+날짜", "맨 윗줄 <b>D3S</b>, 둘째 줄 <b>1/200 F1.8</b>, 아랫줄 날짜"],
+    ["d6", "6", "단렌즈: 바디+초점거리+셔속F", "맨 윗줄 <b>D3S</b>, 둘째 줄 <b>35MM 1/200 F1.8</b>, 아랫줄 날짜 (단렌즈용)"],
+    ["d7", "7", "줌렌즈: 바디+렌즈+초점거리+셔속F", "맨 윗줄 <b>D3S 24-70MM</b>, 둘째 줄 <b>35MM 1/200 F5.6</b>, 아랫줄 날짜 (줌렌즈용)"],
+    ["f1", "1", "날짜", "필름 스캔에 <b>'26 11  7</b> 날짜만"],
+    ["f2", "2", "바디+날짜", "윗줄(작게) 필름 바디 이름, 아랫줄 날짜"],
+  ];
+  const BODIES = ["F3", "F5", "F-801s"];
+  const DEMO_EX = { make: "NIKON CORPORATION", model: "NIKON D3S", exposure: 1 / 200, fnumber: 5.6, focal: 35, lensSpec: [24, 70, 2.8, 2.8], lensModel: "" };
+
+  // ---------------------------------------------------------- 설정 (이 기기에만 기억)
+  const KEY = "film-datestamp-web";
+  let S = { menu: "d1", body: "F3", bodyCustom: "", copyOn: false, copyName: "jjwfly", portraitFilm: false };
+  try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { /* 저장 안 되는 환경 */ }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 무시 */ } };
+
+  // ---------------------------------------------------------- 화면 만들기
+  const chip = (name, value, num, label) =>
+    `<label class="chip"><input type="radio" name="${name}" id="${name}-${value}" value="${value}"><i>${num}</i><span>${label}</span></label>`;
+  $("dMenus").innerHTML = MENU_LIST.filter(m => m[0][0] === "d").map(m => chip("menu", m[0], m[1], m[2])).join("");
+  $("fMenus").innerHTML = MENU_LIST.filter(m => m[0][0] === "f").map(m => chip("menu", m[0], m[1], m[2])).join("");
+  $("bodies").innerHTML = BODIES.map(b => chip("body", b, "", b)).join("");
+
+  function syncForm() {
+    const m = document.querySelector(`input[name=menu][value="${S.menu}"]`) || document.querySelector("input[name=menu]");
+    m.checked = true;
+    const b = document.querySelector(`input[name=body][value="${S.body}"]`);
+    document.querySelectorAll("input[name=body]").forEach(x => { x.checked = x === b && !S.bodyCustom; });
+    $("bodyCustom").value = S.bodyCustom;
+    $("copyOn").checked = S.copyOn; $("copyName").value = S.copyName; $("copyName").hidden = !S.copyOn;
+    $("portraitFilm").checked = S.portraitFilm;
+    $("bodyBox").hidden = S.menu !== "f2";
+    $("menuDesc").innerHTML = (MENU_LIST.find(x => x[0] === S.menu) || [])[3] || "";
+  }
+
+  // ---------------------------------------------------------- 고른 사진
+  let items = [];     // {file, bytes, info, url}
+  let current = 0;
+
+  const fmt = d => d ? `'${String(d.getFullYear() % 100).padStart(2, "0")} ${d.getMonth() + 1} ${d.getDate()}` : "날짜 없음";
+
+  function manualDate() {
+    const v = $("manualDate").value;
+    if (!v) return null;
+    const [y, m, d] = v.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const dateOf = it => (it && it.info.date) || manualDate();
+  const bodyName = () => S.bodyCustom.trim() || S.body;
+  const copyrightFor = d => S.copyOn ? DS.copyrightText(S.copyName.trim() || "jjwfly", d.getFullYear()) : "";
+
+  function renderThumbs() {
+    const t = $("thumbs");
+    t.textContent = "";
+    items.forEach((it, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("aria-current", i === current);
+      const img = document.createElement("img");
+      img.src = it.url; img.alt = "";
+      const s = document.createElement("span");
+      s.textContent = it.info.stamped ? "이미 찍힘" : fmt(it.info.date);
+      if (!it.info.date || it.info.stamped) s.className = "miss";
+      b.append(img, s);
+      b.addEventListener("click", () => { current = i; renderThumbs(); preview(); });
+      t.append(b);
+    });
+    const missing = items.filter(it => !it.info.date).length;
+    $("dateBox").hidden = !missing;
+    $("dateMsg").textContent = missing
+      ? `${missing}장은 사진 안에 촬영 날짜가 없습니다 (필름 스캔 등). 찍을 날짜를 고르십시오.`
+      : "";
+    $("clear").hidden = !items.length;
+    updateGo();
+  }
+
+  function updateGo() {
+    const go = $("go");
+    const todo = items.filter(it => !it.info.stamped);
+    if (!items.length) { go.disabled = true; go.textContent = "사진을 먼저 고르십시오"; return; }
+    if (todo.some(it => !it.info.date) && !manualDate()) { go.disabled = true; go.textContent = "촬영 날짜를 고르십시오"; return; }
+    if (!todo.length) { go.disabled = true; go.textContent = "이미 날짜가 찍힌 사진입니다"; return; }
+    go.disabled = false;
+    go.textContent = `${todo.length}장 날짜 찍기`;
+  }
+
+  // ---------------------------------------------------------- 미리보기
+  const loadImg = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  const imgCache = new Map();
+
+  function demoScene(ctx, w, h) {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, "#6f8fae"); g.addColorStop(0.55, "#d9c3a5"); g.addColorStop(0.56, "#3b3a33"); g.addColorStop(1, "#1d1c19");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#2a2925";
+    for (let i = 0; i < 9; i++) { const x = i * w / 8 - 30, bh = h * (0.12 + 0.1 * ((i * 37) % 5) / 5); ctx.fillRect(x, h * 0.56 - bh, w / 10, bh); }
+    ctx.fillStyle = "#f4e2c4"; ctx.beginPath(); ctx.arc(w * 0.72, h * 0.3, h * 0.07, 0, 7); ctx.fill();
+  }
+
+  let pvToken = 0;
+  async function preview() {
+    const token = ++pvToken;
+    const cv = $("pv"), ctx = cv.getContext("2d", { willReadFrequently: true });
+    const it = items[current];
+    let w, h, ex, date;
+    if (!it) {
+      w = 900; h = 600; cv.width = w; cv.height = h;
+      demoScene(ctx, w, h);
+      ex = DEMO_EX; date = new Date();
+      $("pvNote").textContent = "예시 화면입니다. 사진을 고르면 그 사진으로 미리 보여 드립니다.";
+    } else {
+      let img = imgCache.get(it.url);
+      if (!img) { try { img = await loadImg(it.url); imgCache.set(it.url, img); } catch (e) { $("pvNote").textContent = "이 사진은 미리 볼 수 없습니다."; return; } }
+      if (token !== pvToken) return;
+      const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+      w = Math.round(img.naturalWidth * k); h = Math.round(img.naturalHeight * k);
+      cv.width = w; cv.height = h;
+      ctx.drawImage(img, 0, 0, w, h);
+      ex = it.info.ex; date = dateOf(it) || new Date();
+      $("pvNote").textContent = it.info.stamped
+        ? "이 사진은 이미 날짜가 찍혀 있어 건너뜁니다."
+        : (dateOf(it) ? `${it.file.name} · 미리보기 (실제 파일은 원래 해상도로 찍습니다)` : `${it.file.name} · 날짜가 없어 오늘 날짜로 미리 보여 드립니다`);
+    }
+    $("frame").classList.toggle("tall", h > w);
+    const data = ctx.getImageData(0, 0, w, h);
+    const view = DS.makeView(data.data, w, h, 1, S.portraitFilm);
+    DS.stamp(view, DS.buildLines(ex, date, S.menu, bodyName()), copyrightFor(date));
+    ctx.putImageData(data, 0, 0);
+  }
+
+  // ---------------------------------------------------------- 실제 찍기 (원래 해상도)
+  const tick = () => new Promise(r => setTimeout(r, 30));
+
+  async function pixelsFromCanvas(it) {
+    // JPEG 가 아닌 사진: 브라우저로 풀어서 (회전 적용된 상태) 픽셀을 얻는다
+    const img = imgCache.get(it.url) || await loadImg(it.url);
+    const MAX = 16000000;     // 아이폰 캔버스 한도
+    let w = img.naturalWidth, h = img.naturalHeight;
+    const k = Math.min(1, Math.sqrt(MAX / (w * h)));
+    w = Math.floor(w * k); h = Math.floor(h * k);
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h);
+    c.width = c.height = 1;
+    return { data: d.data, width: w, height: h, orientation: 1 };
+  }
+
+  async function stampOne(it) {
+    const info = it.info, date = dateOf(it);
+    let px;
+    if (info.isJpeg) {
+      const dec = window["jpeg-js"].decode(it.bytes, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: 2048, maxResolutionInMP: 120 });
+      px = { data: dec.data, width: dec.width, height: dec.height, orientation: info.orientation };
+    } else {
+      px = await pixelsFromCanvas(it);
+    }
+    const view = DS.makeView(px.data, px.width, px.height, px.orientation, S.portraitFilm);
+    DS.stamp(view, DS.buildLines(info.ex, date, S.menu, bodyName()), copyrightFor(date));
+    await tick();
+    const enc = window["jpeg-js"].encode({ data: px.data, width: px.width, height: px.height }, 95).data;
+    px = null;
+    return new Blob([JM.assemble(enc, info.isJpeg ? info : { app1: null, app2: [] })], { type: "image/jpeg" });
+  }
+
+  let downloads = null;
+  const results = [];
+
+  function addResult(name, blob) {
+    const url = URL.createObjectURL(blob);
+    results.push({ name, blob });
+    const card = document.createElement("div");
+    card.className = "card";
+    const img = document.createElement("img");
+    img.src = url; img.alt = name;
+    const bar = document.createElement("div");
+    const label = document.createElement("span");
+    label.textContent = `${name} · ${(blob.size / 1048576).toFixed(1)}MB`;
+    bar.append(label);
+    {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn sub"; b.textContent = "저장";
+      b.addEventListener("click", () => saveFile({ name, blob }, b));
+      bar.append(b);
+    }
+    card.append(img, bar);
+    $("grid").prepend(card);
+    $("results").hidden = false;
+  }
+
+  // Claude 밖(일반 사파리, GitHub Pages)에서는 아이폰 공유 창 또는 다운로드로 저장
+  function canShare(blob, name) {
+    try { return !!(navigator.canShare && navigator.canShare({ files: [new File([blob], name, { type: "image/jpeg" })] })); }
+    catch (e) { return false; }
+  }
+  async function saveFile(r, btn) {
+    if (!downloads) {
+      const file = new File([r.blob], r.name, { type: "image/jpeg" });
+      if (canShare(r.blob, r.name)) {
+        try { await navigator.share({ files: [file] }); if (btn) btn.textContent = "저장됨"; return true; }
+        catch (e) { return false; }
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(r.blob); a.download = r.name;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      if (btn) btn.textContent = "저장됨";
+      return true;
+    }
+    try {
+      await downloads.save({ filename: r.name, data: r.blob });
+      if (btn) btn.textContent = "저장됨";
+      return true;
+    } catch (e) {
+      const code = e && e.code;
+      if (code === "declined") return false;
+      $("status").textContent = code === "rate_limited" ? "잠시 후 다시 누르십시오." : "이 화면에서는 저장할 수 없습니다. 사진을 길게 눌러 저장하십시오.";
+      return false;
+    }
+  }
+
+  async function run(e) {
+    e.preventDefault();
+    const todo = items.filter(it => !it.info.stamped);
+    if (!todo.length) return;
+    $("go").disabled = true;
+    let done = 0, fail = 0;
+    for (const it of todo) {
+      $("status").textContent = `${todo.length}장 중 ${done + fail + 1}번째 찍는 중… (큰 사진은 몇 초 걸립니다)`;
+      await tick();
+      try {
+        const blob = await stampOne(it);
+        const base = it.file.name.replace(/\.[^.]+$/, "");
+        addResult(`${base}_날짜.jpg`, blob);
+        done++;
+      } catch (err) {
+        fail++;
+        console.error(err);
+      }
+    }
+    $("status").textContent = `${done}장 완료` + (fail ? `, ${fail}장 실패 (사진이 너무 크거나 읽을 수 없는 형식입니다)` : "") + ".";
+    $("saveAll").hidden = results.length < 2;
+    updateGo();
+    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ---------------------------------------------------------- 이벤트
+  $("files").addEventListener("change", async e => {
+    const files = [...e.target.files];
+    if (!files.length) return;
+    $("status").textContent = "사진 정보를 읽는 중…";
+    for (const f of files) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let info;
+      try { info = JM.read(bytes); } catch (err) { info = { isJpeg: false, ex: {}, app2: [] }; }
+      items.push({ file: f, bytes, info, url: URL.createObjectURL(f) });
+    }
+    e.target.value = "";
+    current = items.length - files.length;
+    $("status").textContent = "";
+    renderThumbs(); preview();
+  });
+
+  $("clear").addEventListener("click", () => {
+    items.forEach(it => URL.revokeObjectURL(it.url));
+    items = []; imgCache.clear(); current = 0;
+    renderThumbs(); preview();
+  });
+
+  $("form").addEventListener("change", e => {
+    const t = e.target;
+    if (t.name === "menu") S.menu = t.value;
+    else if (t.name === "body") { S.body = t.value; S.bodyCustom = ""; }
+    else if (t.id === "copyOn") S.copyOn = t.checked;
+    else if (t.id === "portraitFilm") S.portraitFilm = t.checked;
+    else if (t.id === "manualDate") updateGo();
+    save(); syncForm(); preview();
+  });
+  $("form").addEventListener("input", e => {
+    const t = e.target;
+    if (t.id === "bodyCustom") {
+      S.bodyCustom = t.value;
+      document.querySelectorAll("input[name=body]").forEach(x => { x.checked = !S.bodyCustom && x.value === S.body; });
+    } else if (t.id === "copyName") S.copyName = t.value;
+    else return;
+    save(); preview();
+  });
+  $("form").addEventListener("submit", run);
+
+  // 미리보기를 누르면 날짜가 찍힌 구석을 크게 보여 준다
+  $("frame").addEventListener("click", () => {
+    const f = $("frame"), on = !f.classList.contains("zoom");
+    const cv = $("pv");
+    const side = S.portraitFilm && cv.height > cv.width ? "92% 8%" : "92% 92%";
+    cv.style.transformOrigin = side;
+    f.classList.toggle("zoom", on);
+    $("zoomTag").textContent = on ? "다시 누르면 전체" : "눌러서 확대";
+  });
+
+  $("saveAll").addEventListener("click", async () => {
+    if (!downloads && navigator.canShare) {
+      const files = results.map(r => new File([r.blob], r.name, { type: "image/jpeg" }));
+      try { if (navigator.canShare({ files })) { await navigator.share({ files }); return; } } catch (e) { return; }
+    }
+    for (const r of results) if (!(await saveFile(r))) break;
+  });
+
+  syncForm();
+  preview();
+
+  // 저장 버튼 (Claude 앱/웹에서 열었을 때)
+  (async () => {
+    try { downloads = window.claude && window.claude.use ? await window.claude.use("downloads") : null; } catch (e) { downloads = null; }
+    if (downloads) $("saveHelp").textContent = "\"저장\"을 누르면 공유 창이 열립니다. \"이미지 저장\"을 누르면 사진 앱에 들어갑니다. 사진을 길게 눌러 저장해도 됩니다.";
+  })();
+}

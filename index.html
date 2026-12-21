@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>필름 날짜 스탬프</title>
+<meta name="claude:search" content="아이폰 사파리에서 쓰는 필름 카메라 데이터백 날짜 스탬프 도구입니다. 사진을 고르면 EXIF 촬영일을 읽어 오른쪽 아래에 주황색 7세그먼트 날짜와 바디, 셔터속도, F값을 찍고 JPEG로 저장합니다. 모든 처리는 기기 안에서 이루어집니다. Film date stamp, databack date imprint web app.">
+<meta name="theme-color" content="#121110">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="날짜스탬프">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{color-scheme:dark;--bg:#121110;--panel:#1c1a18;--line:#2e2a26;--ink:#eee7df;--dim:#a39a90;--or:#ff8a3a;--or2:#ffc890}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+main{max-width:1180px;margin:0 auto;padding:18px 16px 60px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start}.view{position:sticky;top:16px}}
+header{grid-column:1/-1;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(28px,6vw,44px);line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02em}
+h1 b{color:var(--or);font-weight:800}
+header p{margin:0;color:var(--dim);font-size:15px}
+.view{display:grid;gap:10px}
+.frame{background:#000;border-radius:14px;overflow:hidden;display:grid;place-items:center;min-height:240px;aspect-ratio:3/2}
+.frame canvas{max-width:100%;max-height:72vh;display:block}
+.frame.tall{aspect-ratio:auto}
+.frame{cursor:zoom-in;position:relative}.frame canvas{transition:transform .2s}.frame.zoom{cursor:zoom-out}.frame.zoom canvas{transform:scale(2.6)}
+.zoomtag{position:absolute;right:10px;top:10px;background:#000a;color:#fff;font-size:13px;padding:4px 10px;border-radius:20px;pointer-events:none}
+.note{color:var(--dim);font-size:14px;margin:0}
+.thumbs{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x mandatory}
+.thumbs button{flex:none;width:76px;padding:0;border:2px solid transparent;border-radius:10px;background:var(--panel);color:var(--dim);font-size:12px;scroll-snap-align:start;overflow:hidden;cursor:pointer}
+.thumbs button[aria-current=true]{border-color:var(--or)}
+.thumbs img{width:100%;height:56px;object-fit:cover;display:block}
+.thumbs span{display:block;padding:2px 0 3px;font-variant-numeric:tabular-nums}
+.thumbs .miss{color:var(--or)}
+form{display:grid;gap:18px}
+fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}
+legend{font-weight:700;margin-bottom:8px;font-size:15px}
+.pick{display:flex;gap:10px;flex-wrap:wrap}
+.btn{appearance:none;border:0;border-radius:12px;min-height:48px;padding:0 18px;font:inherit;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none}
+.btn.main{background:var(--or);color:#1a0f06}
+.btn.sub{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,.chip:has(input:focus-visible),.tog:has(input:focus-visible),input[type=text]:focus-visible,input[type=date]:focus-visible{outline:2px solid var(--or2);outline-offset:2px}
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.chip{position:relative;display:flex;gap:8px;align-items:center;min-height:48px;padding:8px 12px;border-radius:12px;background:var(--panel);border:1px solid var(--line);cursor:pointer;font-size:15px;line-height:1.25}
+.chip input{position:absolute;opacity:0;pointer-events:none}
+.chip i{font-style:normal;font-weight:800;color:var(--dim);width:1.6em;flex:none;font-variant-numeric:tabular-nums}
+.chip:has(input:checked){border-color:var(--or);background:#2a1d14}
+.chip:has(input:checked) i{color:var(--or)}
+.desc{margin:2px 0 0;color:var(--dim);font-size:14px}
+.desc b{color:var(--ink);font-weight:600}
+.tog{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:8px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--line);cursor:pointer}
+.tog small{display:block;color:var(--dim);font-size:13px}
+.tog input{appearance:none;flex:none;width:50px;height:30px;border-radius:15px;background:#3a3531;position:relative;cursor:pointer;margin:0;transition:background .15s}
+.tog input::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .15s}
+.tog input:checked{background:var(--or)}
+.tog input:checked::after{transform:translateX(20px)}
+input[type=text],input[type=date]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row>*{flex:1 1 160px}
+[hidden]{display:none!important}
+.status{min-height:1.5em;color:var(--or2);font-size:15px;margin:0}
+.results{grid-column:1/-1;display:grid;gap:12px}
+.results h2{font-size:22px;margin:8px 0 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:12px}
+.card{background:var(--panel);border-radius:12px;overflow:hidden;display:grid}
+.card img{width:100%;display:block;background:#000}
+.card div{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;font-size:13px;color:var(--dim)}
+.card .btn{min-height:44px;padding:0 14px;font-size:14px}
+.warn{color:var(--or)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>필름 <b>날짜</b> 스탬프</h1>
+    <p>데이터백처럼 사진 오른쪽 아래에 촬영 날짜를 찍습니다. 사진은 기기 밖으로 나가지 않습니다.</p>
+  </header>
+
+  <section class="view" aria-label="미리보기">
+    <div class="frame" id="frame"><canvas id="pv" width="900" height="600"></canvas><span class="zoomtag" id="zoomTag">눌러서 확대</span></div>
+    <p class="note" id="pvNote">예시 화면입니다. 사진을 고르면 그 사진으로 미리 보여 드립니다.</p>
+    <div class="thumbs" id="thumbs"></div>
+  </section>
+
+  <form id="form" autocomplete="off">
+    <div class="pick">
+      <label class="btn main" for="files">사진 고르기</label>
+      <input id="files" type="file" accept="image/jpeg,image/*" multiple hidden>
+      <button class="btn sub" type="button" id="clear" hidden>선택 지우기</button>
+    </div>
+
+    <fieldset>
+      <legend>방식 (디지털)</legend>
+      <div class="chips" id="dMenus"></div>
+    </fieldset>
+    <fieldset>
+      <legend>방식 (필름 스캔)</legend>
+      <div class="chips" id="fMenus"></div>
+      <p class="desc" id="menuDesc"></p>
+    </fieldset>
+
+    <fieldset id="bodyBox" hidden>
+      <legend>필름 바디</legend>
+      <div class="chips" id="bodies"></div>
+      <input type="text" id="bodyCustom" placeholder="직접 입력 (예: FM2)" maxlength="16" aria-label="바디 이름 직접 입력">
+    </fieldset>
+
+    <fieldset id="dateBox" hidden>
+      <legend>촬영 날짜</legend>
+      <p class="desc" id="dateMsg"></p>
+      <input type="date" id="manualDate" aria-label="촬영 날짜">
+    </fieldset>
+
+    <fieldset>
+      <legend>옵션</legend>
+      <label class="tog"><span>저작권 표시<small>날짜 아래에 © 촬영연도 이름을 작게 찍습니다.</small></span><input type="checkbox" id="copyOn"></label>
+      <input type="text" id="copyName" maxlength="24" placeholder="이름" aria-label="저작권 이름" hidden>
+      <label class="tog"><span>세로 사진 옆으로 눕히기<small>필름 카메라를 세로로 들고 찍은 것처럼 오른쪽 위에 눕혀 찍습니다.</small></span><input type="checkbox" id="portraitFilm"></label>
+    </fieldset>
+
+    <button class="btn main" type="submit" id="go" disabled>사진을 먼저 고르십시오</button>
+    <p class="status" id="status" role="status"></p>
+  </form>
+
+  <section class="results" id="results" hidden>
+    <h2>완료된 사진</h2>
+    <p class="note" id="saveHelp">"저장"을 누르면 공유 창이 열립니다. "이미지 저장"을 누르면 사진 앱에 들어갑니다. 사진을 길게 눌러 저장해도 됩니다.</p>
+    <div class="row"><button class="btn sub" type="button" id="saveAll" hidden>모두 저장</button></div>
+    <div class="grid" id="grid"></div>
+  </section>
+</main>
+<script src="lib/jpeg-decoder.js"></script>
+<script src="lib/jpeg-encoder.js"></script>
+<script src="jpegmeta.js"></script>
+<script src="stamp.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
