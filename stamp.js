@@ -329,6 +329,35 @@ const DS = (() => {
     }
   }
 
+  // ------------------------------------------------------------ 흑백 판단 (datestamp.py 와 같은 기준)
+  // 긴 변 256px 로 줄인 뒤 픽셀마다 R-G, B-G 를 구해 각각의 표준편차(모집단)를 본다.
+  // 둘 다 4.0 미만이면 흑백. 색이 고르게 낀 흑백(따뜻한 톤, 세피아)도 흑백으로 잡힌다.
+  const MONO = { size: 256, sd: 4.0, color: [0xE6, 0xE6, 0xE6], core: [0xFF, 0xFF, 0xFF] };
+  function isMono(view) {
+    const { W, H } = view, k = Math.max(W, H) / MONO.size;
+    const gw = Math.max(1, Math.round(W / k)), gh = Math.max(1, Math.round(H / k));
+    let s1 = 0, q1 = 0, s2 = 0, q2 = 0;
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      const xa = Math.floor(gx * W / gw), xb = Math.max(xa + 1, Math.floor((gx + 1) * W / gw));
+      const ya = Math.floor(gy * H / gh), yb = Math.max(ya + 1, Math.floor((gy + 1) * H / gh));
+      const sx = Math.max(1, Math.floor((xb - xa) / 6)), sy = Math.max(1, Math.floor((yb - ya) / 6));
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let y = ya; y < yb; y += sy) for (let x = xa; x < xb; x += sx) {
+        const i = view.idx(x, y); r += view.data[i]; g += view.data[i + 1]; b += view.data[i + 2]; n++;
+      }
+      const d1 = Math.round(r / n) - Math.round(g / n), d2 = Math.round(b / n) - Math.round(g / n);
+      s1 += d1; q1 += d1 * d1; s2 += d2; q2 += d2 * d2;
+    }
+    const N = gw * gh;
+    const sd1 = Math.sqrt(Math.max(0, q1 / N - (s1 / N) ** 2)), sd2 = Math.sqrt(Math.max(0, q2 / N - (s2 / N) ** 2));
+    return sd1 < MONO.sd && sd2 < MONO.sd;
+  }
+  // mode: auto | orange | grey -> 날짜 색 설정
+  function dateColors(view, mode) {
+    const grey = mode === "grey" || (mode === "auto" && isMono(view));
+    return grey ? { color: MONO.color, core: MONO.core, mono: true } : { mono: false };
+  }
+
   // ------------------------------------------------------------ 찍기
   // view: {W, H, idx(x, y) -> 픽셀 RGBA 버퍼 위치, data}
   function stamp(view, lines, copyright, p) {
@@ -408,5 +437,5 @@ const DS = (() => {
     return { W: vw, H: vh, idx: up, data, uprightW: W, uprightH: H };
   }
 
-  return { DEF, MENUS, buildLines, copyrightText, dateText, stamp, makeView, modelText, lensText, exposureText };
+  return { DEF, MONO, isMono, dateColors, MENUS, buildLines, copyrightText, dateText, stamp, makeView, modelText, lensText, exposureText };
 })();

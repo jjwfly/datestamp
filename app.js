@@ -17,7 +17,7 @@
 
   // ---------------------------------------------------------- 설정 (이 기기에만 기억)
   const KEY = "film-datestamp-web";
-  let S = { menu: "d1", body: "F3", bodyCustom: "", copyOn: false, copyName: "jjwfly", portraitFilm: false };
+  let S = { menu: "d1", body: "F3", bodyCustom: "", copyOn: false, copyName: "jjwfly", portraitFilm: false, mono: "auto" };
   try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { /* 저장 안 되는 환경 */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 무시 */ } };
 
@@ -27,6 +27,7 @@
   $("dMenus").innerHTML = MENU_LIST.filter(m => m[0][0] === "d").map(m => chip("menu", m[0], m[1], m[2])).join("");
   $("fMenus").innerHTML = MENU_LIST.filter(m => m[0][0] === "f").map(m => chip("menu", m[0], m[1], m[2])).join("");
   $("bodies").innerHTML = BODIES.map(b => chip("body", b, "", b)).join("");
+  $("monoModes").innerHTML = [["auto", "자동"], ["orange", "항상 주황"], ["grey", "항상 회색"]].map(m => chip("mono", m[0], "", m[1])).join("");
 
   function syncForm() {
     const m = document.querySelector(`input[name=menu][value="${S.menu}"]`) || document.querySelector("input[name=menu]");
@@ -36,6 +37,8 @@
     $("bodyCustom").value = S.bodyCustom;
     $("copyOn").checked = S.copyOn; $("copyName").value = S.copyName; $("copyName").hidden = !S.copyOn;
     $("portraitFilm").checked = S.portraitFilm;
+    const mo = document.querySelector(`input[name=mono][value="${S.mono}"]`) || document.querySelector("input[name=mono]");
+    mo.checked = true;
     $("bodyBox").hidden = S.menu !== "f2";
     $("menuDesc").innerHTML = (MENU_LIST.find(x => x[0] === S.menu) || [])[3] || "";
   }
@@ -131,8 +134,10 @@
     $("frame").classList.toggle("tall", h > w);
     const data = ctx.getImageData(0, 0, w, h);
     const view = DS.makeView(data.data, w, h, 1, S.portraitFilm);
-    DS.stamp(view, DS.buildLines(ex, date, S.menu, bodyName()), copyrightFor(date));
+    const dc = DS.dateColors(view, S.mono);
+    DS.stamp(view, DS.buildLines(ex, date, S.menu, bodyName()), copyrightFor(date), dc);
     ctx.putImageData(data, 0, 0);
+    $("monoMsg").textContent = S.mono !== "auto" ? "" : (dc.mono ? "이 사진은 흑백으로 인식해서 날짜를 흰빛 회색으로 찍습니다." : "이 사진은 컬러로 인식해서 날짜를 주황색으로 찍습니다.");
   }
 
   // ---------------------------------------------------------- 실제 찍기 (원래 해상도)
@@ -162,7 +167,7 @@
       px = await pixelsFromCanvas(it);
     }
     const view = DS.makeView(px.data, px.width, px.height, px.orientation, S.portraitFilm);
-    DS.stamp(view, DS.buildLines(info.ex, date, S.menu, bodyName()), copyrightFor(date));
+    DS.stamp(view, DS.buildLines(info.ex, date, S.menu, bodyName()), copyrightFor(date), DS.dateColors(view, S.mono));
     await tick();
     const enc = window["jpeg-js"].encode({ data: px.data, width: px.width, height: px.height }, 95).data;
     px = null;
@@ -279,6 +284,7 @@
     else if (t.name === "body") { S.body = t.value; S.bodyCustom = ""; }
     else if (t.id === "copyOn") S.copyOn = t.checked;
     else if (t.id === "portraitFilm") S.portraitFilm = t.checked;
+    else if (t.name === "mono") S.mono = t.value;
     else if (t.id === "manualDate") updateGo();
     save(); syncForm(); preview();
   });
