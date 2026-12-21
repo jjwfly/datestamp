@@ -41,6 +41,7 @@
     mo.checked = true;
     $("bodyBox").hidden = S.menu !== "f2";
     $("menuDesc").innerHTML = (MENU_LIST.find(x => x[0] === S.menu) || [])[3] || "";
+    updateDateBox();
   }
 
   // ---------------------------------------------------------- 고른 사진
@@ -55,7 +56,9 @@
     const [y, m, d] = v.split("-").map(Number);
     return new Date(y, m - 1, d);
   }
-  const dateOf = it => (it && it.info.date) || manualDate();
+  // 필름 방식은 라이트룸이 스캔/가져온 날을 촬영일로 넣으므로 항상 직접 고른 날짜를 쓴다 (Mac 과 같음)
+  const isFilm = () => S.menu[0] === "f";
+  const dateOf = it => isFilm() ? manualDate() : ((it && it.info.date) || manualDate());
   const bodyName = () => S.bodyCustom.trim() || S.body;
   const copyrightFor = d => S.copyOn ? DS.copyrightText(S.copyName.trim() || "jjwfly", d.getFullYear()) : "";
 
@@ -75,12 +78,16 @@
       b.addEventListener("click", () => { current = i; renderThumbs(); preview(); });
       t.append(b);
     });
-    const missing = items.filter(it => !it.info.date).length;
-    $("dateBox").hidden = !missing;
-    $("dateMsg").textContent = missing
-      ? `${missing}장은 사진 안에 촬영 날짜가 없습니다 (필름 스캔 등). 찍을 날짜를 고르십시오.`
-      : "";
     $("clear").hidden = !items.length;
+    updateDateBox();
+  }
+
+  function updateDateBox() {
+    const missing = items.filter(it => !it.info.date).length;
+    $("dateBox").hidden = !(missing || (isFilm() && items.length));
+    $("dateMsg").textContent = isFilm()
+      ? "필름 스캔은 사진 안의 날짜가 스캔하거나 가져온 날일 수 있어서, 찍을 날짜를 직접 고르십시오. 고른 날짜가 모든 사진에 찍힙니다."
+      : (missing ? `${missing}장은 사진 안에 촬영 날짜가 없습니다 (필름 스캔 등). 찍을 날짜를 고르십시오.` : "");
     updateGo();
   }
 
@@ -88,7 +95,7 @@
     const go = $("go");
     const todo = items.filter(it => !it.info.stamped);
     if (!items.length) { go.disabled = true; go.textContent = "사진을 먼저 고르십시오"; return; }
-    if (todo.some(it => !it.info.date) && !manualDate()) { go.disabled = true; go.textContent = "촬영 날짜를 고르십시오"; return; }
+    if ((isFilm() || todo.some(it => !it.info.date)) && !manualDate()) { go.disabled = true; go.textContent = "촬영 날짜를 고르십시오"; return; }
     if (!todo.length) { go.disabled = true; go.textContent = "이미 날짜가 찍힌 사진입니다"; return; }
     go.disabled = false;
     go.textContent = `${todo.length}장 날짜 찍기`;
@@ -129,7 +136,7 @@
       ex = it.info.ex; date = dateOf(it) || new Date();
       $("pvNote").textContent = it.info.stamped
         ? "이 사진은 이미 날짜가 찍혀 있어 건너뜁니다."
-        : (dateOf(it) ? `${it.file.name} · 미리보기 (실제 파일은 원래 해상도로 찍습니다)` : `${it.file.name} · 날짜가 없어 오늘 날짜로 미리 보여 드립니다`);
+        : (dateOf(it) ? `${it.file.name} · 미리보기 (실제 파일은 원래 해상도로 찍습니다)` : `${it.file.name} · 날짜를 아직 고르지 않아 오늘 날짜로 미리 보여 드립니다`);
     }
     $("frame").classList.toggle("tall", h > w);
     const data = ctx.getImageData(0, 0, w, h);
