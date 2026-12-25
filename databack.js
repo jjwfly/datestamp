@@ -12,35 +12,41 @@ const DB = (() => {
     return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
   };
 
-  // Pillow BILINEAR 축소 (안티에일리어스 삼각 필터)와 같은 방식
+  // Python round (반올림이 .5 이면 짝수 쪽)
+  const pyRound = x => { const f = Math.floor(x), d = x - f; return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1); };
+  const f32 = Math.fround;
+
+  // Pillow BILINEAR resize 와 똑같이 (고정소수점 계수, 가로 먼저 8비트로 저장 후 세로)
+  const PB = 22, ONE = 2 ** PB;
   function coeffs(inSize, outSize) {
-    const scale = inSize / outSize, fs = Math.max(scale, 1), support = fs, out = [];
+    const scale = inSize / outSize, fs = Math.max(scale, 1), support = fs, ss = 1 / fs, out = [];
     for (let i = 0; i < outSize; i++) {
       const center = (i + 0.5) * scale;
-      const xmin = Math.max(0, Math.trunc(center - support + 0.5));
-      const xmax = Math.min(inSize, Math.trunc(center + support + 0.5));
-      const w = []; let sum = 0;
-      for (let x = xmin; x < xmax; x++) { const t = Math.abs((x - center + 0.5) / fs); const v = t < 1 ? 1 - t : 0; w.push(v); sum += v; }
-      out.push([xmin, w.map(v => v / (sum || 1))]);
+      let xmin = Math.trunc(center - support + 0.5); if (xmin < 0) xmin = 0;
+      let xmax = Math.trunc(center + support + 0.5); if (xmax > inSize) xmax = inSize;
+      const n = xmax - xmin, w = []; let ww = 0;
+      for (let x = 0; x < n; x++) { let t = Math.abs((x + xmin - center + 0.5) * ss); const v = t < 1 ? 1 - t : 0; w.push(v); ww += v; }
+      out.push([xmin, w.map(v => { const k = ww ? v / ww : v; return k < 0 ? Math.trunc(-0.5 + k * ONE) : Math.trunc(0.5 + k * ONE); })]);
     }
     return out;
   }
-  function resizeBand(ch, w, h, nw, nh) {      // ch: [R,G,B] Float32Array(w*h)
+  const clip8 = v => v >= ONE * 256 ? 255 : v <= 0 ? 0 : Math.floor(v / ONE);
+  function resizeBand(ch, w, h, nw, nh) {      // ch: [R,G,B] Float32Array(w*h), 값은 0~255 정수
     const cx = coeffs(w, nw), cy = coeffs(h, nh);
     return ch.map(src => {
-      const mid = new Float32Array(nw * h);
+      const mid = new Uint8Array(nw * h);
       for (let y = 0; y < h; y++) for (let i = 0; i < nw; i++) {
-        const [x0, ws] = cx[i]; let s = 0;
-        for (let k = 0; k < ws.length; k++) s += src[y * w + x0 + k] * ws[k];
-        mid[y * nw + i] = Math.min(255, Math.max(0, Math.round(s)));
+        const [x0, ks] = cx[i]; let ss = ONE / 2;
+        for (let k = 0; k < ks.length; k++) ss += src[y * w + x0 + k] * ks[k];
+        mid[y * nw + i] = clip8(ss);
       }
       const out = new Float32Array(nw * nh);
       for (let j = 0; j < nh; j++) {
-        const [y0, ws] = cy[j];
+        const [y0, ks] = cy[j];
         for (let i = 0; i < nw; i++) {
-          let s = 0;
-          for (let k = 0; k < ws.length; k++) s += mid[(y0 + k) * nw + i] * ws[k];
-          out[j * nw + i] = Math.min(255, Math.max(0, Math.round(s)));
+          let ss = ONE / 2;
+          for (let k = 0; k < ks.length; k++) ss += mid[(y0 + k) * nw + i] * ks[k];
+          out[j * nw + i] = clip8(ss);
         }
       }
       return out;
@@ -138,7 +144,7 @@ const DB = (() => {
       ch[0][k] = view.data[i]; ch[1][k] = view.data[i + 1]; ch[2][k] = view.data[i + 2];
     }
     if (sc < 1) {
-      const nw = Math.round(w * sc), nh = Math.round(h * sc);
+      const nw = pyRound(w * sc), nh = pyRound(h * sc);
       ch = resizeBand(ch, w, h, nw, nh); w = nw; h = nh;
     }
     const [R, G, B] = ch, N = w * h, short = H0 * sc;
@@ -192,7 +198,7 @@ const DB = (() => {
       for (const b of left.reverse()) { if (c[0].s - b.e <= 5.5 * hmed) c.unshift(b); else break; }
       for (const b of right) { if (b.s - c[c.length - 1].e <= 5.5 * hmed) c.push(b); else break; }
       let ndig = 0;
-      for (const b of c) { b.digits = Math.max(1, Math.round((b.e - b.s + 1) / (0.8 * hmed))); ndig += b.digits; }
+      for (const b of c) { b.digits = Math.max(1, pyRound((b.e - b.s + 1) / (0.8 * hmed))); ndig += b.digits; }
       if (ndig < 3 || c.length < 2) continue;
       if (bx0 + c[c.length - 1].e / sc < W0 * 0.75) continue;     // 날짜 오른쪽 끝은 늘 프레임 오른쪽 1/4 안
       const length = c[c.length - 1].e - c[0].s;
@@ -226,13 +232,348 @@ const DB = (() => {
     return best;
   }
 
+  // ================================================================ 새 방법 (datestamp.py _find_in2)
+  // 짧고 곧은 붉은 획(7세그 막대)을 찾아 숫자로 묶고, 한 줄로 늘어선 것을 날짜로 본다. 작은 사진도 키워서 본다.
+  // numpy float32 계산 순서를 그대로 따라 맥과 같은 값을 낸다.
+  const DB_SHORT = 1400;
+
+  function median32(arr) {
+    const s = Float32Array.from(arr).sort(), n = s.length;
+    return n % 2 ? s[(n - 1) / 2] : f32(f32(s[n / 2 - 1] + s[n / 2]) / 2);
+  }
+
+  // h x w 평균 (가운데 기준, 가장자리 반복). numpy 의 float32 cumsum 을 그대로 흉내
+  function box(a, H, W, h, w) {
+    const Hp = H + 2 * h, Wp = W + 2 * w, CW = Wp + 1;
+    const c = new Float32Array((Hp + 1) * CW);
+    for (let j = 0; j < Wp; j++) {
+      const sx = Math.min(W - 1, Math.max(0, j - w));
+      let run = 0;
+      for (let i = 0; i < Hp; i++) { const sy = Math.min(H - 1, Math.max(0, i - h)); run = f32(run + a[sy * W + sx]); c[(i + 1) * CW + j + 1] = run; }
+    }
+    for (let i = 1; i <= Hp; i++) { let run = 0; for (let j = 1; j <= Wp; j++) { run = f32(run + c[i * CW + j]); c[i * CW + j] = run; } }
+    const out = new Float32Array(H * W), hw = h * w, oy = h - Math.floor(h / 2), ox = w - Math.floor(w / 2);
+    for (let y = 0; y < H; y++) {
+      const Y0 = y + oy, Y1 = Y0 + h;
+      for (let x = 0; x < W; x++) {
+        const X0 = x + ox, X1 = X0 + w;
+        let v = f32(c[Y1 * CW + X1] - c[Y0 * CW + X1]);
+        v = f32(v - c[Y1 * CW + X0]); v = f32(v + c[Y0 * CW + X0]);
+        out[y * W + x] = f32(v / hw);
+      }
+    }
+    return out;
+  }
+
+  // 가늘고 곧은 가로/세로 획에 크게 반응 (np.roll 은 끝에서 감아 돌림)
+  function ridge(f, H, W, L, t) {
+    const hb = box(f, H, W, t, L), vb = box(f, H, W, L, t);
+    const o = pyRound(1.5 * t) + 1, out = new Float32Array(H * W);
+    const md = (v, n) => ((v % n) + n) % n;
+    for (let y = 0; y < H; y++) {
+      const ya = md(y - o, H), yb = md(y + o, H);
+      for (let x = 0; x < W; x++) {
+        const xa = md(x - o, W), xb = md(x + o, W), i = y * W + x;
+        const hr = f32(hb[i] - f32(0.5 * f32(hb[ya * W + x] + hb[yb * W + x])));
+        const vr = f32(vb[i] - f32(0.5 * f32(vb[y * W + xa] + vb[y * W + xb])));
+        out[i] = hr > vr ? hr : vr;
+      }
+    }
+    return out;
+  }
+
+  // PIL Image("F").rotate(angle, BILINEAR, expand=True, fillcolor)
+  function rotateF(src, W, H, angle, fill) {
+    const r = -angle * Math.PI / 180;
+    const m = [Math.cos(r), Math.sin(r), 0, -Math.sin(r), Math.cos(r), 0];
+    const tr = (x, y) => [m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5]];
+    [m[2], m[5]] = tr(-W / 2, -H / 2); m[2] += W / 2; m[5] += H / 2;
+    const xs = [], ys = [];
+    for (const [x, y] of [[0, 0], [W, 0], [W, H], [0, H]]) { const [a, b] = tr(x, y); xs.push(a); ys.push(b); }
+    const nw = Math.ceil(Math.max(...xs)) - Math.floor(Math.min(...xs));
+    const nh = Math.ceil(Math.max(...ys)) - Math.floor(Math.min(...ys));
+    [m[2], m[5]] = tr(-(nw - W) / 2, -(nh - H) / 2);
+    const out = new Float32Array(nw * nh);
+    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+      let xin = m[0] * (x + 0.5) + m[1] * (y + 0.5) + m[2];
+      let yin = m[3] * (x + 0.5) + m[4] * (y + 0.5) + m[5];
+      if (xin < 0 || xin >= W || yin < 0 || yin >= H) { out[y * nw + x] = fill; continue; }
+      xin -= 0.5; yin -= 0.5;
+      const xi = Math.floor(xin), yi = Math.floor(yin), dx = xin - xi, dy = yin - yi;
+      const x0 = Math.min(W - 1, Math.max(0, xi)), x1 = Math.min(W - 1, Math.max(0, xi + 1));
+      const yc = Math.min(H - 1, Math.max(0, yi));
+      const a0 = src[yc * W + x0], a1 = src[yc * W + x1];
+      let v1 = a0 + (a1 - a0) * dx, v2 = v1;
+      if (yi + 1 >= 0 && yi + 1 < H) { const b0 = src[(yi + 1) * W + x0], b1 = src[(yi + 1) * W + x1]; v2 = b0 + (b1 - b0) * dx; }
+      out[y * nw + x] = v1 + (v2 - v1) * dy;
+    }
+    return { d: out, W: nw, H: nh };
+  }
+
+  // 여러 방향의 긴 선 반응 (숫자보다 훨씬 긴 윤곽선 지우기용)
+  function longLines(f, H, W, L, t) {
+    const out = ridge(f, H, W, L, t);
+    const fill = median32(f);
+    for (const ang of [30, 60]) for (const sgn of [1, -1]) {
+      const rim = rotateF(f, W, H, sgn * ang, fill);
+      const rr = ridge(rim.d, rim.H, rim.W, L, t);
+      const back = rotateF(rr, rim.W, rim.H, -sgn * ang, 0);
+      const x0 = Math.floor((back.W - W) / 2), y0 = Math.floor((back.H - H) / 2);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const v = back.d[(y + y0) * back.W + x + x0];
+        if (v > out[y * W + x]) out[y * W + x] = v;
+      }
+    }
+    return out;
+  }
+
+  function dilate(m, H, W, rv, rh) {
+    const out = Uint8Array.from(m);
+    for (let d = 1; d <= rv; d++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (y >= d && m[(y - d) * W + x]) out[y * W + x] = 1;
+      if (y + d < H && m[(y + d) * W + x]) out[y * W + x] = 1;
+    }
+    const m2 = Uint8Array.from(out);
+    for (let d = 1; d <= rh; d++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (x >= d && m2[y * W + x - d]) out[y * W + x] = 1;
+      if (x + d < W && m2[y * W + x + d]) out[y * W + x] = 1;
+    }
+    return out;
+  }
+
+  // 이어진 덩어리들 (대각선 포함). boxes = [[x0, x1, y0, y1, 픽셀수]], lab = 덩어리 번호 지도
+  function components(m, H, W, wantLab) {
+    const sy = [], sx = [], ex = [], rowstart = new Int32Array(H + 1);
+    for (let y = 0; y < H; y++) {
+      rowstart[y] = sy.length;
+      for (let x = 0; x < W; x++) {
+        if (m[y * W + x] && (x === 0 || !m[y * W + x - 1])) {
+          let e = x; while (e < W && m[y * W + e]) e++;
+          sy.push(y); sx.push(x); ex.push(e); x = e;
+        }
+      }
+    }
+    rowstart[H] = sy.length;
+    const n = sy.length;
+    if (!n) return { boxes: [], lab: wantLab ? new Int32Array(H * W).fill(-1) : null };
+    const par = Array.from({ length: n }, (_, i) => i);
+    const find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+    for (let y = 1; y < H; y++) {
+      const a1 = rowstart[y], b1 = rowstart[y + 1];
+      let i = rowstart[y - 1], j = rowstart[y];
+      while (i < a1 && j < b1) {
+        if (sx[j] <= ex[i] && ex[j] >= sx[i]) { const ri = find(i), rj = find(j); if (ri !== rj) par[rj] = ri; }
+        if (ex[i] < ex[j]) i++; else j++;
+      }
+    }
+    const roots = Array.from({ length: n }, (_, i) => find(i));
+    const u = [...new Set(roots)].sort((a, b) => a - b), rank = new Map(u.map((r, k) => [r, k]));
+    const boxes = u.map(() => [1 << 30, 0, 1 << 30, 0, 0]);
+    const lab = wantLab ? new Int32Array(H * W).fill(-1) : null;
+    for (let i = 0; i < n; i++) {
+      const k = rank.get(roots[i]), b = boxes[k];
+      if (sx[i] < b[0]) b[0] = sx[i]; if (ex[i] - 1 > b[1]) b[1] = ex[i] - 1;
+      if (sy[i] < b[2]) b[2] = sy[i]; if (sy[i] > b[3]) b[3] = sy[i];
+      b[4] += ex[i] - sx[i];
+      if (lab) for (let x = sx[i]; x < ex[i]; x++) lab[sy[i] * W + x] = k;
+    }
+    return { boxes, lab };
+  }
+
+  function findIn2(view) {
+    const W0 = view.W, H0 = view.H, sc = DB_SHORT / H0;
+    const bx0 = Math.trunc(W0 * 0.45), by0 = Math.trunc(H0 * 0.76);
+    const bx1 = Math.trunc(W0 * 0.995), by1 = Math.trunc(H0 * 0.99);
+    let w = bx1 - bx0, h = by1 - by0;
+    let ch = [new Float32Array(w * h), new Float32Array(w * h), new Float32Array(w * h)];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = view.idx(bx0 + x, by0 + y), k = y * w + x;
+      ch[0][k] = view.data[i]; ch[1][k] = view.data[i + 1]; ch[2][k] = view.data[i + 2];
+    }
+    const nw = pyRound(w * sc), nh = pyRound(h * sc);
+    ch = resizeBand(ch, w, h, nw, nh); w = nw; h = nh;
+    const [R, G, B] = ch, N = w * h;
+    const hexp = DB_SHORT * 0.031;
+    const L = Math.trunc(0.35 * hexp), t = Math.max(2, pyRound(0.07 * hexp));
+    const fr = new Float32Array(N);
+    for (let i = 0; i < N; i++) fr[i] = f32(R[i] + f32(R[i] - f32(f32(G[i] + B[i]) / 2)));
+    const r = ridge(fr, h, w, L, t);
+    const absr = new Float32Array(N); for (let i = 0; i < N; i++) absr[i] = Math.abs(r[i]);
+    const noise = Math.max(1.0, 1.48 * median32(absr));
+    const rl = longLines(fr, h, w, Math.trunc(2 * hexp), t);
+    const m = new Uint8Array(N); let msum = 0;
+    for (let i = 0; i < N; i++) {
+      const warm = R[i] > G[i] && R[i] > B[i] + 8;
+      if (r[i] > 5 * noise && warm && rl[i] < f32(0.7 * r[i])) { m[i] = 1; msum++; }
+    }
+    if (msum < 30) return null;
+    const rd = Math.max(1, pyRound(0.035 * hexp)), rv = rd;
+    const md = dilate(m, h, w, rv, rd);
+    const hmin = 0.021 * DB_SHORT, hmax = 0.040 * DB_SHORT;
+    const { boxes, lab } = components(md, h, w, true);
+
+    function digit(x0, x1, y0, y1, inSub, ref, loose) {
+      const hh = y1 - y0 + 1, ww = x1 - x0 + 1;
+      if (ref) {
+        const rh = ref[1] - ref[0] + 1, e0 = Math.abs(y0 - ref[0]) / rh, e1 = Math.abs(y1 - ref[1]) / rh;
+        if (loose) { if (Math.min(e0, e1) > 0.2 || Math.max(e0, e1) > 0.4) return null; }
+        else if (e0 > 0.2 || e1 > 0.2) return null;
+      } else if (!(hmin * 0.85 <= hh && hh <= hmax * 1.1)) return null;
+      if (ww > 2.4 * hh || ww < 0.08 * hh) return null;
+      let n = 0, gr = 0; const col = [0, 0, 0];
+      const rowMax = new Int32Array(hh), colMax = new Int32Array(ww);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        if (!inSub(x, y)) continue;
+        const i = y * w + x;
+        n++; rowMax[y - y0]++; colMax[x - x0]++;
+        gr += G[i] / Math.max(R[i], 1); col[0] += R[i]; col[1] += G[i]; col[2] += B[i];
+      }
+      if (n < (loose ? 0.25 : 0.6) * hh) return null;
+      // 7세그 숫자는 가로 막대나 세로 막대가 뚜렷함. 비스듬한 윤곽선은 둘 다 없음
+      const st = Math.max(Math.max(...rowMax) / ww, Math.max(...colMax) / hh);
+      if (st < (loose ? 0.3 : 0.4)) return null;
+      return { dg: Math.max(1, pyRound(ww / (0.75 * hh))), s: x0, e: x1, t: y0, b: y1, h: hh, n,
+        cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, gr: gr / n, col: col.map(v => v / n) };
+    }
+
+    const seeds = [];
+    boxes.forEach((bx, i) => {
+      let [x0, x1, y0, y1] = bx;
+      x0 = x0 > 0 ? Math.min(x0 + rd, w - 1) : x0;
+      x1 = Math.max(x1 - rd, x0);
+      y0 = y0 > 0 ? y0 + rd : y0;
+      y1 = Math.max(y1 - rd, y0);
+      const d = digit(x0, x1, y0, y1, (x, y) => m[y * w + x] && lab[y * w + x] === i);
+      if (d) seeds.push(d);
+    });
+
+    function lineDigits(sd) {
+      const g = Math.trunc(0.35 * sd.h) + rd;
+      const Y0 = Math.max(0, sd.t - g), Y1 = Math.min(h, sd.b + g + 1);
+      const out = [];
+      const { boxes: bs } = components(md.subarray(Y0 * w, Y1 * w), Y1 - Y0, w, false);
+      for (let [x0, x1, ya, yb] of bs) {
+        ya += Y0; yb += Y0;
+        x0 = x0 > 0 ? Math.min(x0 + rd, w - 1) : x0;
+        x1 = Math.max(x1 - rd, x0);
+        ya = ya > Y0 ? ya + rd : ya;
+        yb = Math.max(yb - rd, ya);
+        const d = digit(x0, x1, ya, yb, (x, y) => m[y * w + x], [sd.t, sd.b]);
+        if (d) out.push(d);
+      }
+      return out;
+    }
+
+    function extend(chn, hmed) {
+      const grm = median(chn.map(c => c.gr));
+      const tm = median(chn.map(c => c.t)), bmed = median(chn.map(c => c.b));
+      const Y0 = Math.max(0, Math.trunc(tm - 0.3 * hmed) - rd), Y1 = Math.min(h, Math.trunc(bmed + 0.3 * hmed) + rd + 1);
+      const keep = new Set();
+      boxes.forEach((bx, i) => { if (bx[2] >= Y0 && bx[3] < Y1) keep.add(i); });
+      const inBm = (x, y) => y >= Y0 && y < Y1 && m[y * w + x] && keep.has(lab[y * w + x]);
+      const idx = [];
+      for (let x = 0; x < w; x++) { for (let y = Y0; y < Y1; y++) if (inBm(x, y)) { idx.push(x); break; } }
+      if (!idx.length) return chn;
+      const gap = Math.max(1, Math.trunc(0.12 * hmed));
+      const rns = []; let st0 = idx[0], pv = idx[0];
+      for (const x of idx.slice(1)) { if (x - pv > gap + 1) { rns.push([st0, pv]); st0 = x; } pv = x; }
+      rns.push([st0, pv]);
+      const extra = [];
+      for (const [xa, xb] of rns) {
+        let ta = -1, tb = -1;
+        for (let y = Y0; y < Y1; y++) { let any = false; for (let x = xa; x <= xb; x++) if (inBm(x, y)) { any = true; break; } if (any) { if (ta < 0) ta = y; tb = y; } }
+        const d = digit(xa, xb, ta, tb, inBm, [tm, bmed], true);
+        if (d && Math.abs(d.gr - grm) < 0.2) extra.push(d);
+      }
+      const c = [...chn];
+      for (const d of extra.filter(d => d.s > c[c.length - 1].e).sort((p, q) => p.s - q.s)) {
+        if (d.s - c[c.length - 1].e <= 5.5 * hmed) c.push(d); else break;
+      }
+      for (const d of extra.filter(d => d.e < c[0].s).sort((p, q) => q.e - p.e)) {
+        if (c[0].s - d.e <= 5.5 * hmed) c.unshift(d); else break;
+      }
+      return c;
+    }
+
+    let comps = [];
+    const done = [];
+    for (const sd of [...seeds].sort((p, q) => q.n - p.n)) {
+      if (done.some(([t0, b0]) => Math.abs(sd.t - t0) < 0.15 * sd.h && Math.abs(sd.b - b0) < 0.15 * sd.h)) continue;
+      done.push([sd.t, sd.b]);
+      comps.push(...lineDigits(sd));
+    }
+    const uniq = new Map();      // 같은 덩어리가 여러 줄에서 나올 수 있음 (첫 자리 유지, 값은 나중 것)
+    for (const c of comps) uniq.set([c.s, c.e, c.t, c.b].join(","), c);
+    comps = [...uniq.values()];
+    if (comps.length < 2) return null;
+    comps.sort((p, q) => p.s - q.s);
+    let best = null;
+    for (const seed of comps) {
+      const hs = seed.h;
+      const line = comps.filter(c => Math.abs(c.b - seed.b) < 0.25 * hs && Math.abs(c.t - seed.t) < 0.25 * hs && Math.abs(c.gr - seed.gr) < 0.25);
+      if (line.length < 2) continue;
+      const chains = []; let cur = [line[0]];
+      for (const c of line.slice(1)) {
+        const last = cur[cur.length - 1];
+        if (c.s - last.e <= 5.5 * hs && c.s > last.e - 0.2 * hs) cur.push(c);
+        else if (c.s > last.e - 0.2 * hs) { chains.push(cur); cur = [c]; }
+      }
+      chains.push(cur);
+      for (let chn of chains) {
+        if (chn.length < 2) continue;
+        const hmed = median(chn.map(c => c.h));
+        if (!(hmin <= hmed && hmed <= hmax)) continue;
+        chn = extend(chn, hmed);
+        const nd = chn.reduce((s, c) => s + c.dg, 0);
+        if (nd < 3) continue;
+        if (bx0 + chn[chn.length - 1].e / sc < W0 * 0.75) continue;
+        const length = chn[chn.length - 1].e - chn[0].s;
+        if (!(2.5 * hmed <= length && length <= 16 * hmed)) continue;
+        const hh = chn.map(c => c.h), mean = hh.reduce((a, b) => a + b, 0) / hh.length;
+        const cv = Math.sqrt(hh.reduce((a, b) => a + (b - mean) ** 2, 0) / hh.length) / mean;
+        const xs = chn.map(c => c.cx), ys = chn.map(c => c.cy), k = xs.length;
+        const mx = xs.reduce((a, b) => a + b, 0) / k, my = ys.reduce((a, b) => a + b, 0) / k;
+        let sxy = 0, sxx = 0;
+        for (let i = 0; i < k; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; }
+        const slope = sxx ? sxy / sxx : 0, icpt = my - slope * mx;
+        const resid = Math.max(...xs.map((x, i) => Math.abs(ys[i] - (slope * x + icpt))));
+        if (Math.abs(slope) > 0.06 || resid > 0.3 * hmed || cv > 0.25) continue;
+        // 줄 위아래가 조용해야 함 (건물 창, 나뭇잎 결 같은 반복 무늬 거르기)
+        const top = Math.min(...chn.map(c => c.t)), bot = Math.max(...chn.map(c => c.b));
+        const xs0 = chn[0].s, xs1 = chn[chn.length - 1].e + 1;
+        const meanM = (ya, yb) => { ya = Math.max(0, ya); yb = Math.min(h, yb); if (yb <= ya || xs1 <= xs0) return null; let s = 0; for (let y = ya; y < yb; y++) for (let x = xs0; x < xs1; x++) s += m[y * w + x]; return s / ((yb - ya) * (xs1 - xs0)); };
+        const inside = meanM(top, bot + 1) || 0;
+        const g = Math.trunc(0.7 * hmed);
+        const around = Math.max(meanM(top - g, top) || 0, meanM(bot + 1, bot + 1 + g) || 0);
+        if (around > 0.6 * inside) continue;
+        const score = Math.min(nd, 7) + 2 * (1 - cv) - 2 * resid / hmed - 3 * around / Math.max(inside, 1e-6);
+        const wsum = chn.reduce((s, c) => s + c.n, 0);
+        const col = [0, 1, 2].map(j => chn.reduce((s, c) => s + c.col[j] * c.n, 0) / wsum);
+        const cand = { x0: xs0, x1: xs1 - 1, top, bottom: bot, h: hmed, slope, n: nd, score, color: col.map(v => Math.trunc(v)) };
+        if (!best || cand.score > best.score) best = cand;
+      }
+    }
+    if (!best) return null;
+    const k1 = 1 / sc;
+    best.x0 = bx0 + best.x0 * k1; best.x1 = bx0 + best.x1 * k1;
+    best.top = by0 + best.top * k1; best.bottom = by0 + best.bottom * k1;
+    best.h *= k1;
+    best.angle = -Math.atan(best.slope) * 180 / Math.PI;
+    return best;
+  }
+
   // 똑바로 선 사진 view 에서 날짜를 찾아 {rot, pos} 또는 null
   function find(view) {
     const rots = view.W >= view.H ? [0] : [90, 270];   // 거꾸로(180도) 스캔은 보지 않음
     let best = null;
-    for (const r of rots) {
-      const res = findIn(DS.rotView(view, r));
-      if (res && (!best || res.score > best.score)) { res.rot = r; best = res; }
+    // 새 방법을 먼저. 못 찾았고 사진이 크면(짧은 변 1300px 이상) 예전 방법도 봄
+    for (const finder of [findIn2, findIn]) {
+      if (finder === findIn && Math.min(view.W, view.H) < 1300) break;
+      for (const r of rots) {
+        const res = finder(DS.rotView(view, r));
+        if (res && (!best || res.score > best.score)) { res.rot = r; best = res; }
+      }
+      if (best) break;
     }
     if (!best) return null;
     const fr = DS.rotView(view, best.rot), W = fr.W, H = fr.H, c = best.color;
