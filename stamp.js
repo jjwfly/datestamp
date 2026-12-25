@@ -121,7 +121,24 @@ const DS = (() => {
   }
 
   // ------------------------------------------------------------ 세그먼트 그리기
+  // 글꼴: "cap" = 기본(둥근 짧은 획), "f3" = F3 데이터백 글꼴 (각진 모서리, 획이 모서리까지). datestamp.py SEG_STYLE
+  let SEG = "cap";
+  function segLinesF3(x, y, w, h, t) {
+    const l = x + t / 2, r = x + w - t / 2;
+    const top = y + t / 2, mid = y + h / 2, bot = y + h - t / 2;
+    const e = t * 0.35, cxm = x + w / 2;
+    return {
+      p: [[l + e, mid], [cxm - e, mid]], q: [[cxm + e, mid], [r - e, mid]],
+      i: [[cxm, top + e], [cxm, mid - e]], l: [[cxm, mid + e], [cxm, bot - e]],
+      h: [[l + e, top + e], [cxm - e, mid - e]], j: [[r - e, top + e], [cxm + e, mid - e]],
+      k: [[l + e, bot - e], [cxm - e, mid + e]], m: [[r - e, bot - e], [cxm + e, mid + e]],
+      a: [[l + e, top], [r - e, top]], g: [[l + e, mid], [r - e, mid]], d: [[l + e, bot], [r - e, bot]],
+      f: [[l, top + e], [l, mid - e]], b: [[r, top + e], [r, mid - e]],
+      e: [[l, mid + e], [l, bot - e]], c: [[r, mid + e], [r, bot - e]],
+    };
+  }
   function segLines(x, y, w, h, t) {
+    if (SEG === "f3") return segLinesF3(x, y, w, h, t);
     const l = x + t / 2, r = x + w - t / 2;
     const top = y + t / 2, mid = y + h / 2, bot = y + h - t / 2;
     const hx0 = l + w * 0.22, hx1 = r - w * 0.22, vy = h * 0.11, cxm = x + w / 2;
@@ -146,6 +163,15 @@ const DS = (() => {
   }
 
   function capsule(ctx, p0, p1, t) {
+    if (SEG === "f3") {        // 각진 끝 (둥근 머리 없음)
+      const [x0, y0] = p0, [x1, y1] = p1;
+      // PIL rectangle 은 끝 픽셀까지 칠하므로 +1
+      if (y0 === y1 && Math.abs(x1 - x0) >= Math.abs(y1 - y0)) { ctx.fillRect(Math.min(x0, x1) - t / 2, y0 - t / 2, Math.abs(x1 - x0) + t + 1, t + 1); return; }
+      if (x0 === x1) { ctx.fillRect(x0 - t / 2, Math.min(y0, y1) - t / 2, t + 1, Math.abs(y1 - y0) + t + 1); return; }
+      ctx.lineWidth = Math.max(1, Math.round(t));
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      return;
+    }
     ctx.lineWidth = Math.max(1, Math.round(t));
     ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
     for (const [px, py] of [p0, p1]) { ctx.beginPath(); ctx.arc(px, py, t / 2, 0, Math.PI * 2); ctx.fill(); }
@@ -449,5 +475,15 @@ const DS = (() => {
     return { W: vw, H: vh, idx: up, data, uprightW: W, uprightH: H };
   }
 
-  return { DEF, MONO, isMono, monoScore, isZoom, dateColors, MENUS, buildLines, copyrightText, dateText, stamp, makeView, modelText, lensText, exposureText };
+  // PIL img.rotate(r, expand=True) 와 같은 좌표계 (r = 90: 반시계, 270: 시계)
+  function rotView(v, r) {
+    const { W, H, idx } = v;
+    if (r === 90) return Object.assign({}, v, { W: H, H: W, idx: (x, y) => idx(W - 1 - y, x) });
+    if (r === 270) return Object.assign({}, v, { W: H, H: W, idx: (x, y) => idx(y, H - 1 - x) });
+    if (r === 180) return Object.assign({}, v, { idx: (x, y) => idx(W - 1 - x, H - 1 - y) });
+    return v;
+  }
+  const setSeg = s => { SEG = s; };
+
+  return { setSeg, rotView, renderMask, light, DEF, MONO, isMono, monoScore, isZoom, dateColors, MENUS, buildLines, copyrightText, dateText, stamp, makeView, modelText, lensText, exposureText };
 })();

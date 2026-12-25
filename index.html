@@ -44,6 +44,7 @@ legend{font-weight:700;margin-bottom:8px;font-size:15px}
 .chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 .chip{position:relative;display:flex;gap:8px;align-items:center;min-height:48px;padding:8px 12px;border-radius:12px;background:var(--panel);border:1px solid var(--line);cursor:pointer;font-size:15px;line-height:1.25}
 .chip input{position:absolute;opacity:0;pointer-events:none}
+.chip small{color:var(--dim);font-size:13px}
 .chip i{font-style:normal;font-weight:800;color:var(--dim);width:1.6em;flex:none;font-variant-numeric:tabular-nums}
 .chip:has(input:checked){border-color:var(--or);background:#2a1d14}
 .chip:has(input:checked) i{color:var(--or)}
@@ -101,6 +102,11 @@ input[type=text],input[type=date]{font:inherit;font-size:16px;color:var(--ink);b
     <fieldset id="filmBox" hidden>
       <legend>필름 스캔으로 보이는 사진</legend>
       <p class="desc" id="filmMsg"></p>
+      <div class="chips" id="filmModes">
+        <label class="chip"><input type="radio" name="filmMode" id="filmMode-databack" value="databack"><span>데이터백 날짜가 이미 찍혀 있음<br><small>그 위에 바디 이름만 넣기</small></span></label>
+        <label class="chip"><input type="radio" name="filmMode" id="filmMode-stamp" value="stamp"><span>날짜가 없음<br><small>바디와 날짜 넣기</small></span></label>
+      </div>
+      <p class="desc" id="dbMsg"></p>
       <label class="tog"><span>이 사진들은 찍지 않기<small>디지털 사진인데 정보가 지워져 필름으로 잘못 보인 경우 켜십시오.</small></span><input type="checkbox" id="filmSkip"></label>
     </fieldset>
 
@@ -145,6 +151,7 @@ input[type=text],input[type=date]{font:inherit;font-size:16px;color:var(--ink);b
 <script src="lib/jpeg-encoder.js"></script>
 <script src="jpegmeta.js"></script>
 <script src="stamp.js"></script>
+<script src="databack.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

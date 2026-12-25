@@ -68,6 +68,10 @@
   const bodyName = () => S.bodyCustom.trim() || (S.body === NOBODY ? "" : S.body);
   // 이 사진에 쓸 메뉴: 섞인 필름 사진은 바디가 있으면 필름 2, 없으면 필름 1 모양
   const menuFor = it => asFilm(it) ? (bodyName() ? "f2" : "f1") : S.menu;
+  // 필름 사진: "databack" = 스캔에 찍힌 데이터백 날짜 위에 바디 이름만 / "stamp" = 바디와 날짜를 새로 찍기
+  const dbMode = () => S.filmMode === "databack";
+  const dbItem = it => asFilm(it) && dbMode();
+  const dbHits = () => filmItems().filter(it => it.db).map(it => it.db);
   const copyrightFor = d => S.copyOn ? DS.copyrightText(S.copyName.trim() || "jjwfly", d.getFullYear()) : "";
 
   function renderThumbs() {
@@ -99,18 +103,26 @@
     if (fi.length) {
       const names = fi.slice(0, 4).map(it => it.file.name).join(", ") + (fi.length > 4 ? ` 외 ${fi.length - 4}장` : "");
       $("filmMsg").textContent = S.allFilm
-        ? `모든 사진(${fi.length}장)을 필름으로 찍습니다. 아래에서 필름 바디와 날짜를 고르십시오.`
+        ? `모든 사진(${fi.length}장)을 필름으로 찍습니다. 데이터백 날짜가 이미 찍혀 있는지 고르고, 필름 바디를 고르십시오.`
         : fi.length === items.filter(it => !it.info.stamped).length
-          ? `고른 사진 ${fi.length}장이 모두 필름 스캔으로 보입니다 (사진기 정보가 없음). 아래에서 필름 바디와 날짜를 고르십시오.`
-          : `${fi.length}장은 사진기 정보(셔터속도, F값)가 없어 필름 스캔으로 보입니다: ${names}. 이 사진들만 아래에서 고른 필름 바디와 날짜로 찍고, 나머지는 위 방식으로 찍습니다.`;
+          ? `고른 사진 ${fi.length}장이 모두 필름 스캔으로 보입니다 (셔터속도, F값 정보가 없는 사진). 데이터백 날짜가 이미 찍혀 있는지 고르고, 필름 바디를 고르십시오.`
+          : `필름 스캔으로 보이는 사진이 ${fi.length}장 있습니다 (셔터속도, F값 정보가 없는 사진): ${names}. 이 사진들만 아래에서 따로 찍고, 나머지는 위 방식으로 찍습니다.`;
+      const done = fi.filter(it => it.db !== undefined).length, found = dbHits().length;
+      $("dbMsg").textContent = done < fi.length
+        ? `데이터백 날짜를 찾는 중… (${done}/${fi.length})`
+        : `${fi.length}장 중 ${found}장에서 스캔에 찍힌 데이터백 날짜를 찾았습니다.` + (dbMode() && found < fi.length ? ` 못 찾은 사진은 ${found ? "찾은 사진의 자리" : "바디별 보통 자리"}에 넣습니다.` : "");
     }
+    document.querySelectorAll("input[name=filmMode]").forEach(x => { x.checked = x.value === (S.filmMode || "stamp"); });
+    $("filmModes").hidden = skipAll();
     $("bodyBox").hidden = !(fi.length && !skipAll());
+    // 데이터백 모드는 바디 이름만 넣으므로 '날짜만'은 없음
+    document.getElementById("body-" + NOBODY).closest("label").hidden = dbMode();
     updateDateBox();
   }
 
   function updateDateBox() {
     const missing = items.filter(it => !it.info.date && !asFilm(it)).length;
-    const film = filmItems().length && !skipAll();
+    const film = filmItems().length && !skipAll() && !dbMode();
     $("dateBox").hidden = !(missing || film);
     $("dateMsg").textContent = film
       ? "필름 스캔은 사진 안의 날짜가 스캔하거나 가져온 날일 수 있어서, 찍을 날짜를 직접 고르십시오. 고른 날짜가 필름 사진에 모두 찍힙니다."
@@ -122,7 +134,9 @@
     const go = $("go");
     const todo = items.filter(it => !it.info.stamped && !skipped(it));
     if (!items.length) { go.disabled = true; go.textContent = "사진을 먼저 고르십시오"; return; }
-    if (todo.some(it => asFilm(it) || !it.info.date) && !manualDate()) { go.disabled = true; go.textContent = "촬영 날짜를 고르십시오"; return; }
+    if (todo.some(dbItem) && !bodyName()) { go.disabled = true; go.textContent = "필름 바디를 고르십시오"; return; }
+    if (filmItems().some(it => it.db === undefined) && todo.some(asFilm)) { go.disabled = true; go.textContent = "데이터백 날짜를 찾는 중…"; return; }
+    if (todo.some(it => (asFilm(it) && !dbItem(it)) || (!asFilm(it) && !it.info.date)) && !manualDate()) { go.disabled = true; go.textContent = "촬영 날짜를 고르십시오"; return; }
     if (!todo.length) { go.disabled = true; go.textContent = "이미 날짜가 찍힌 사진입니다"; return; }
     go.disabled = false;
     go.textContent = `${todo.length}장 날짜 찍기`;
@@ -170,9 +184,50 @@
     const data = ctx.getImageData(0, 0, w, h);
     const view = DS.makeView(data.data, w, h, 1, S.portraitFilm);
     const dc = DS.dateColors(view, S.mono);
-    if (!it || !skipped(it)) DS.stamp(view, DS.buildLines(ex, date, it ? menuFor(it) : S.menu, bodyName()), copyrightFor(date), dc);
+    if (it && dbItem(it)) putDataback(it, view);
+    else if (!it || !skipped(it)) DS.stamp(view, DS.buildLines(ex, date, it ? menuFor(it) : S.menu, bodyName()), copyrightFor(date), dc);
     ctx.putImageData(data, 0, 0);
     $("monoMsg").textContent = S.mono !== "auto" ? "" : (dc.mono ? "이 사진은 흑백으로 인식해서 날짜를 흰빛 회색으로 찍습니다." : "이 사진은 컬러로 인식해서 날짜를 주황색으로 찍습니다.");
+  }
+
+  // ---------------------------------------------------------- 데이터백 날짜 찾기 (필름 사진)
+  function putDataback(it, view) {
+    if (!bodyName()) return;
+    const b = DB.batch(dbHits(), bodyName());
+    const hit = it.db || { rot: view.W >= view.H ? 0 : b.rot, pos: b.pos };
+    DB.putBody(view, bodyName(), hit.pos, hit.rot);
+  }
+
+  let detecting = false, modeChosen = false;
+  async function detectFilm() {
+    if (detecting) return;
+    detecting = true;
+    try {
+      for (;;) {
+        const it = filmItems().find(x => x.db === undefined);
+        if (!it) break;
+        updateFilmBox();
+        await tick();
+        try {
+          // 브라우저로 푼 픽셀 (회전 적용, 맥의 Pillow 와 거의 같은 값)
+          const img = imgCache.get(it.url) || await loadImg(it.url);
+          imgCache.set(it.url, img);
+          let w = img.naturalWidth, h = img.naturalHeight;
+          const k = Math.min(1, Math.sqrt(16000000 / (w * h)));
+          w = Math.floor(w * k); h = Math.floor(h * k);
+          const c = document.createElement("canvas"); c.width = w; c.height = h;
+          const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, w, h);
+          const d = ctx.getImageData(0, 0, w, h);
+          c.width = c.height = 1;
+          it.db = DB.find(DS.makeView(d.data, w, h, 1, false)) || null;
+        } catch (e) { it.db = null; }
+      }
+      const fi = filmItems();
+      if (!modeChosen && fi.length) {        // 찾은 장수가 절반 이상이면 '이미 찍혀 있음'을 미리 고름 (Mac 과 같음)
+        S.filmMode = dbHits().length * 2 >= fi.length && dbHits().length ? "databack" : "stamp";
+      }
+    } finally { detecting = false; }
+    updateFilmBox(); preview();
   }
 
   // ---------------------------------------------------------- 실제 찍기 (원래 해상도)
@@ -201,8 +256,11 @@
     } else {
       px = await pixelsFromCanvas(it);
     }
-    const view = DS.makeView(px.data, px.width, px.height, px.orientation, S.portraitFilm);
-    DS.stamp(view, DS.buildLines(info.ex, date, menuFor(it), bodyName()), copyrightFor(date), DS.dateColors(view, S.mono));
+    if (dbItem(it)) putDataback(it, DS.makeView(px.data, px.width, px.height, px.orientation, false));
+    else {
+      const view = DS.makeView(px.data, px.width, px.height, px.orientation, S.portraitFilm);
+      DS.stamp(view, DS.buildLines(info.ex, date, menuFor(it), bodyName()), copyrightFor(date), DS.dateColors(view, S.mono));
+    }
     await tick();
     const enc = window["jpeg-js"].encode({ data: px.data, width: px.width, height: px.height }, 95).data;
     px = null;
@@ -302,10 +360,10 @@
       items.push({ file: f, bytes, info, url: URL.createObjectURL(f), film: looksFilm(info) });
     }
     e.target.value = "";
-    S.filmSkip = false;
+    S.filmSkip = false; modeChosen = false;
     current = items.length - files.length;
     $("status").textContent = "";
-    renderThumbs(); preview();
+    renderThumbs(); preview(); detectFilm();
   });
 
   $("clear").addEventListener("click", () => {
@@ -322,7 +380,8 @@
     else if (t.id === "portraitFilm") S.portraitFilm = t.checked;
     else if (t.name === "mono") S.mono = t.value;
     else if (t.id === "filmSkip") { S.filmSkip = t.checked; renderThumbs(); }
-    else if (t.id === "allFilm") { S.allFilm = t.checked; renderThumbs(); }
+    else if (t.id === "allFilm") { S.allFilm = t.checked; modeChosen = false; renderThumbs(); detectFilm(); }
+    else if (t.name === "filmMode") { S.filmMode = t.value; modeChosen = true; }
     else if (t.id === "manualDate") updateGo();
     save(); syncForm(); preview();
   });
