@@ -540,16 +540,27 @@ const DB = (() => {
         if (Math.abs(slope) > 0.06 || resid > 0.3 * hmed || cv > 0.25) continue;
         // 줄 위아래가 조용해야 함 (건물 창, 나뭇잎 결 같은 반복 무늬 거르기)
         const top = Math.min(...chn.map(c => c.t)), bot = Math.max(...chn.map(c => c.b));
+        if (top <= 1 || bot >= h - 2) continue;      // 찾는 띠 가장자리에 걸려 잘린 것 (물체 윤곽 등)
         const xs0 = chn[0].s, xs1 = chn[chn.length - 1].e + 1;
         const meanM = (ya, yb) => { ya = Math.max(0, ya); yb = Math.min(h, yb); if (yb <= ya || xs1 <= xs0) return null; let s = 0; for (let y = ya; y < yb; y++) for (let x = xs0; x < xs1; x++) s += m[y * w + x]; return s / ((yb - ya) * (xs1 - xs0)); };
         const inside = meanM(top, bot + 1) || 0;
         const g = Math.trunc(0.7 * hmed);
         const around = Math.max(meanM(top - g, top) || 0, meanM(bot + 1, bot + 1 + g) || 0);
         if (around > 0.6 * inside) continue;
-        const score = Math.min(nd, 7) + 2 * (1 - cv) - 2 * resid / hmed - 3 * around / Math.max(inside, 1e-6);
+        let score = Math.min(nd, 7) + 2 * (1 - cv) - 2 * resid / hmed - 3 * around / Math.max(inside, 1e-6);
+        // 숫자 간격이 F3식이나 F5식 데이터백 칸에 맞으면 날짜일 가능성이 훨씬 큼 (이불 결, 줄무늬 같은 것과 가름)
+        const rel = chn.map(c => (c.e - chn[chn.length - 1].e) / sc / H0);
+        if (chn.length >= 2 && Object.keys(SLOTS).some(k => slotOffsets(rel, k).length)) score += 3;
+        // 숫자 하나가 몇 조각인지: F5식은 막대가 떨어진 캡슐 (조각 많음), F3식은 모서리가 붙은 각진 막대 (조각 적음)
+        const pieces = median(chn.map(c => {
+          const sw = c.e - c.s + 1, shh = c.b - c.t + 1, sub = new Uint8Array(sw * shh);
+          for (let y = 0; y < shh; y++) for (let x = 0; x < sw; x++) sub[y * sw + x] = m[(c.t + y) * w + c.s + x];
+          return components(sub, shh, sw, false).boxes.filter(b => b[4] >= 3).length / c.dg;
+        }));
         const wsum = chn.reduce((s, c) => s + c.n, 0);
         const col = [0, 1, 2].map(j => chn.reduce((s, c) => s + c.col[j] * c.n, 0) / wsum);
-        const cand = { x0: xs0, x1: xs1 - 1, top, bottom: bot, h: hmed, slope, n: nd, score, color: col.map(v => Math.trunc(v)) };
+        const cand = { x0: xs0, x1: xs1 - 1, top, bottom: bot, h: hmed, slope, n: nd, score, color: col.map(v => Math.trunc(v)),
+          digs: chn.map(c => [c.s, c.e, c.dg]), pieces };
         if (!best || cand.score > best.score) best = cand;
       }
     }
@@ -558,8 +569,40 @@ const DB = (() => {
     best.x0 = bx0 + best.x0 * k1; best.x1 = bx0 + best.x1 * k1;
     best.top = by0 + best.top * k1; best.bottom = by0 + best.bottom * k1;
     best.h *= k1;
+    best.digs = best.digs.map(([s0, e0, dg]) => [bx0 + s0 * k1, bx0 + e0 * k1, dg]);
     best.angle = -Math.atan(best.slope) * 180 / Math.PI;
     return best;
+  }
+
+  // 데이터백 칸 자리 (짧은 변 대비): 칸 사이 간격 G (연 끝 -> 월 끝 -> 일 끝), 같은 칸 안 숫자 간격 p.
+  // 사용자 스캔에서 잼: F3식 연->월->일 0.121씩, F5식 0.068씩. 숫자 간격은 둘 다 약 0.028.
+  const SLOTS = { f3: [0.121, 0.028], seg: [0.068, 0.028] };
+
+  // ends = 찾은 숫자 끝들 (마지막 끝 기준, 짧은 변 대비). 데이터백 칸에 다 맞는 '날짜 끝까지 더할 거리' 목록
+  function slotOffsets(ends, style) {
+    const [G, p] = SLOTS[style];
+    const slots = [0, -p, -G, -G - p, -2 * G, -2 * G - p];   // 일 끝을 0으로 둔 각 칸의 끝
+    const out = [];
+    for (let k = 0; k < 5; k++) {                          // 찾은 마지막 숫자가 어느 칸인지
+      const off = -slots[k], used = new Set();
+      let ok = true;
+      for (const e of ends) {
+        const rel = e - off;
+        let j = 0;
+        for (let i = 1; i < 6; i++) if (Math.abs(slots[i] - rel) < Math.abs(slots[j] - rel)) j = i;
+        if (Math.abs(slots[j] - rel) > 0.009 + 0.04 * Math.abs(slots[j]) || used.has(j)) { ok = false; break; }
+        used.add(j);
+      }
+      if (ok) out.push(off);
+    }
+    return out;
+  }
+
+  // 찾은 숫자들이 데이터백 칸에 맞으면 날짜 끝(일 칸 끝) 후보들. 일이 안 보이고 연, 월만 찾아도 칸 간격으로 구함
+  function dateEndOptions(d, W, S, style) {
+    const ends = (d.digs || []).map(([s0, e0]) => (e0 - d.x1) / S);
+    if (ends.length < 2) return [];
+    return slotOffsets(ends, style).map(off => d.x1 + off * S).filter(x => x <= W * 0.995);
   }
 
   // 똑바로 선 사진 view 에서 날짜를 찾아 {rot, pos} 또는 null
@@ -576,25 +619,46 @@ const DB = (() => {
       if (best) break;
     }
     if (!best) return null;
-    const fr = DS.rotView(view, best.rot), W = fr.W, H = fr.H, c = best.color;
+    const fr = DS.rotView(view, best.rot), W = fr.W, H = fr.H;
+    // 데이터백 글꼴은 두 가지: F3식(각지고 가는 막대) / F5식(떨어진 캡슐 막대). 고른 바디와 상관없이 날짜 모양을 따른다.
+    // 1) 숫자 간격이 한쪽 데이터백 칸에만 맞으면 그쪽 (가장 확실)
+    // 2) 아니면 숫자 하나의 조각 수 (F5식은 막대가 떨어져 조각이 많음). 색은 바탕에 섞여 바래므로 쓰지 않음
+    const S = Math.min(W, H);
+    const fit = { f3: dateEndOptions(best, W, S, "f3"), seg: dateEndOptions(best, W, S, "seg") };
+    const sure = !!fit.f3.length !== !!fit.seg.length;
+    const style = sure ? (fit.f3.length ? "f3" : "seg") : ((best.pieces || 3) <= 2 ? "f3" : "seg");
+    const opts = (fit[style].length ? fit[style] : [best.x1]).map(x => x / W);
     return {
       rot: best.rot,
-      pos: {
-        x1: best.x1 / W, top: best.top / H, h: best.h / Math.min(W, H), angle: best.angle,
-        // 데이터백 글꼴 두 가지: F3식(빨강, 각진) / F5식(주황, 둥근 획). 찾은 날짜 색으로 가름
-        style: c[1] / Math.max(c[0], 1) < 0.62 ? "f3" : "seg",
-      },
+      // style0 = 이 사진만 보고 정한 글꼴, opts = 날짜 끝 후보 (둘 이상이면 batch 에서 묶음을 보고 고름)
+      pos: { x1: opts[0], top: best.top / H, h: best.h / S, angle: best.angle, style, style0: style, sure, opts },
     };
   }
 
+  const majority = list => {      // 많은 쪽 (같으면 f3)
+    const nf = list.filter(s => s === "f3").length;
+    return nf >= list.length - nf ? "f3" : "seg";
+  };
+
   // 못 찾은 사진에 쓸 묶음 자리: 찾은 자리들의 중앙값, 없으면 바디별 보통 자리
   function batch(hits, body) {
+    // 글꼴이 확실하지 않은 사진은 같이 넣은 사진 중 확실한 것들을 따름 (한 롤 = 한 카메라)
+    const sureSt = hits.filter(q => q.pos.sure).map(q => q.pos.style0);
+    const maj = sureSt.length ? majority(sureSt) : null;
+    for (const q of hits) q.pos.style = q.pos.sure || !maj ? (q.pos.style0 || q.pos.style) : maj;
+    // 두 가지로 읽히는 사진 (연, 월만 보이는 등): 확실히 찾은 날짜 끝의 중앙값에 가까운 쪽, 없으면 바디별 보통 자리에 가까운 쪽
+    const single = hits.filter(q => !q.pos.opts || q.pos.opts.length < 2);
+    for (const q of hits) if (q.pos.opts && q.pos.opts.length > 1) {
+      const ref = single.length ? median(single.map(s => s.pos.x1)) : DEFAULT[q.pos.style === "f3" ? "F3" : "F5"].x1;
+      let bx = q.pos.opts[0];
+      for (const x of q.pos.opts) if (Math.abs(x - ref) < Math.abs(bx - ref)) bx = x;
+      q.pos.x1 = bx;
+    }
     let pos;
     if (hits.length) {
       pos = {};
       for (const key of Object.keys(GENERIC)) pos[key] = median(hits.map(h => h.pos[key]));
-      const st = hits.map(h => h.pos.style);
-      pos.style = st.filter(s => s === "f3").length >= st.filter(s => s === "seg").length ? "f3" : "seg";
+      pos.style = majority(hits.map(h => h.pos.style));
     } else pos = Object.assign({}, DEFAULT[DS.modelText({}, body)] || GENERIC);
     const pr = hits.map(h => h.rot).filter(r => r === 90 || r === 270);
     const rot = pr.length ? (pr.filter(r => r === 90).length > pr.filter(r => r === 270).length ? 90 : 270) : 270;
