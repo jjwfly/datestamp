@@ -86,17 +86,26 @@ const DS = (() => {
   const MENUS = {
     d1: {}, d2: { model: 1 }, d3: { exposure: 1 }, d4: { focal: 1, exposure: 1 },
     d5: { model: 1, exposure: 1, twoLine: 1 },
-    d6: { model: 1, focal: 1, exposure: 1, twoLine: 1 },
-    d7: { model: 1, lens: 1, focal: 1, exposure: 1, twoLine: 1 },
+    // 디지털 6 자동: 줌렌즈면 렌즈 이름(24-70MM)을 바디 옆에 넣고, 단렌즈나 렌즈 정보가 없으면 뺀다
+    d6: { model: 1, lens: "auto", focal: 1, exposure: 1, twoLine: 1 },
+    d7: { model: 1, lens: "auto", focal: 1, exposure: 1, twoLine: 1 },   // 예전 7번 = 6 자동
     f1: {}, f2: { film: 1 },
   };
+
+  // 줌렌즈 판단: EXIF LensSpecification 최단/최장 초점거리가 다르거나, 렌즈 이름에 24-70mm 처럼 범위가 있으면 줌
+  function isZoom(ex) {
+    const s = ex.lensSpec;
+    if (s && s.length >= 2 && s[0] && s[1]) return Math.abs(s[1] - s[0]) > 0.05;
+    const m = (ex.lensModel || "").match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*mm/i);
+    return !!(m && +m[1] !== +m[2]);
+  }
 
   function buildLines(ex, date, menu, body) {
     const o = MENUS[menu] || {};
     const text = dateText(date);
     const model = o.film ? modelText({}, body) : (o.model ? modelText(ex, "") : "");
     const info = model ? [model.replace(/ /g, ",")] : [];
-    if (o.lens) { const l = lensText(ex, "short"); if (l) info.push(l); }
+    if (o.lens === 1 || (o.lens === "auto" && isZoom(ex))) { const l = lensText(ex, "short"); if (l) info.push(l); }
     const expo = o.exposure ? exposureText(ex) : "";
     if (o.twoLine) {
       const shot = [o.focal ? lensText(ex, "focal") : "", expo].filter(Boolean).join("#");
@@ -440,5 +449,5 @@ const DS = (() => {
     return { W: vw, H: vh, idx: up, data, uprightW: W, uprightH: H };
   }
 
-  return { DEF, MONO, isMono, monoScore, dateColors, MENUS, buildLines, copyrightText, dateText, stamp, makeView, modelText, lensText, exposureText };
+  return { DEF, MONO, isMono, monoScore, isZoom, dateColors, MENUS, buildLines, copyrightText, dateText, stamp, makeView, modelText, lensText, exposureText };
 })();

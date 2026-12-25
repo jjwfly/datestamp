@@ -29,7 +29,8 @@ const JM = (() => {
       ? (b[base + o] | (b[base + o + 1] << 8) | (b[base + o + 2] << 16) | (b[base + o + 3] << 24)) >>> 0
       : ((b[base + o] << 24) | (b[base + o + 1] << 16) | (b[base + o + 2] << 8) | b[base + o + 3]) >>> 0;
     const s32 = o => u32(o) | 0;
-    const SZ = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 };
+    const SZ = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8, 11: 4, 12: 8 };
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     function ifd(off) {
       const tags = {};
       const n = u16(off);
@@ -45,6 +46,8 @@ const JM = (() => {
         else if (type === 4) v = Array.from({ length: cnt }, (_, i) => u32(vo + i * 4));
         else if (type === 5) v = Array.from({ length: cnt }, (_, i) => { const d = u32(vo + i * 8 + 4); return d ? u32(vo + i * 8) / d : null; });
         else if (type === 10) v = Array.from({ length: cnt }, (_, i) => { const d = s32(vo + i * 8 + 4); return d ? s32(vo + i * 8) / d : null; });
+        else if (type === 11) v = Array.from({ length: cnt }, (_, i) => dv.getFloat32(base + vo + i * 4, le));
+        else if (type === 12) v = Array.from({ length: cnt }, (_, i) => dv.getFloat64(base + vo + i * 8, le));
         else v = b.subarray(base + vo, base + vo + cnt);
         tags[tag] = v;
       }
