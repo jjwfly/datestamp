@@ -25,7 +25,7 @@
   const chip = (name, value, num, label) =>
     `<label class="chip"><input type="radio" name="${name}" id="${name}-${value}" value="${value}"><i>${num}</i><span>${label}</span></label>`;
   $("dMenus").innerHTML = MENU_LIST.filter(m => m[0][0] === "d").map(m => chip("menu", m[0], m[1], m[2])).join("");
-  $("bodies").innerHTML = BODIES.map(b => chip("body", b, "", b)).join("") + chip("body", NOBODY, "", "없음 (날짜만)");
+  $("bodies").innerHTML = BODIES.map(b => chip("body", b, "", b)).join("") + chip("body", NOBODY, "", "날짜만 (바디 이름 없이)");
   $("monoModes").innerHTML = [["auto", "자동"], ["orange", "항상 주황"], ["grey", "항상 회색"]].map(m => chip("mono", m[0], "", m[1])).join("");
 
   function syncForm() {
@@ -163,7 +163,7 @@
       ex = it.info.ex; date = dateOf(it) || new Date();
       $("pvNote").textContent = it.info.stamped
         ? "이 사진은 이미 날짜가 찍혀 있어 건너뜁니다."
-        : skipped(it) ? "필름으로 보이는 사진이라 건너뜁니다 (건너뛰기를 끄면 찍습니다)."
+        : skipped(it) ? "필름으로 보이는 사진이라 건너뜁니다 (찍지 않기를 끄면 찍습니다)."
         : (dateOf(it) ? `${it.file.name} · 미리보기 (실제 파일은 원래 해상도로 찍습니다)` : `${it.file.name} · 날짜를 아직 고르지 않아 오늘 날짜로 미리 보여 드립니다`);
     }
     $("frame").classList.toggle("tall", h > w);
