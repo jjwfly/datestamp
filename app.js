@@ -8,10 +8,9 @@
     ["d4", "4", "초점거리+셔속F+날짜", "윗줄 <b>35MM 1/200 F1.8</b>, 아랫줄 날짜"],
     ["d5", "5", "바디+셔속F+날짜", "맨 윗줄 <b>D3S</b>, 둘째 줄 <b>1/200 F1.8</b>, 아랫줄 날짜"],
     ["d6", "6", "자동 바디+렌즈+초점거리+셔속F+날짜", "사진마다 렌즈를 보고 자동으로 고릅니다. 단렌즈면 맨 윗줄 <b>D3S</b>, 줌렌즈면 <b>D3S 24-70MM</b>. 둘째 줄 <b>35MM 1/200 F1.8</b>, 아랫줄 날짜. 렌즈 정보가 없으면 단렌즈 모양으로 찍습니다."],
-    ["f1", "1", "날짜", "필름 스캔에 <b>'26 11  7</b> 날짜만"],
-    ["f2", "2", "바디+날짜", "윗줄(작게) 필름 바디 이름, 아랫줄 날짜"],
   ];
   const BODIES = ["F3", "F5", "F-801s"];
+  const NOBODY = "-";   // 섞인 사진의 필름: 바디 없이 날짜만 (필름 1 모양)
   const DEMO_EX = { make: "NIKON CORPORATION", model: "NIKON D3S", exposure: 1 / 200, fnumber: 5.6, focal: 35, lensSpec: [24, 70, 2.8, 2.8], lensModel: "" };
 
   // ---------------------------------------------------------- 설정 (이 기기에만 기억)
@@ -19,14 +18,14 @@
   let S = { menu: "d1", body: "F3", bodyCustom: "", copyOn: false, copyName: "jjwfly", portraitFilm: false, mono: "auto" };
   try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { /* 저장 안 되는 환경 */ }
   if (S.menu === "d7") S.menu = "d6";   // 예전 7번(줌렌즈)은 6 자동에 합쳐짐
+  if (S.menu[0] === "f") S.menu = "d1"; // 예전 필름 메뉴는 없어짐: 필름 스캔은 자동으로 알아봄
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 무시 */ } };
 
   // ---------------------------------------------------------- 화면 만들기
   const chip = (name, value, num, label) =>
     `<label class="chip"><input type="radio" name="${name}" id="${name}-${value}" value="${value}"><i>${num}</i><span>${label}</span></label>`;
   $("dMenus").innerHTML = MENU_LIST.filter(m => m[0][0] === "d").map(m => chip("menu", m[0], m[1], m[2])).join("");
-  $("fMenus").innerHTML = MENU_LIST.filter(m => m[0][0] === "f").map(m => chip("menu", m[0], m[1], m[2])).join("");
-  $("bodies").innerHTML = BODIES.map(b => chip("body", b, "", b)).join("");
+  $("bodies").innerHTML = BODIES.map(b => chip("body", b, "", b)).join("") + chip("body", NOBODY, "", "없음 (날짜만)");
   $("monoModes").innerHTML = [["auto", "자동"], ["orange", "항상 주황"], ["grey", "항상 회색"]].map(m => chip("mono", m[0], "", m[1])).join("");
 
   function syncForm() {
@@ -37,9 +36,10 @@
     $("bodyCustom").value = S.bodyCustom;
     $("copyOn").checked = S.copyOn; $("copyName").value = S.copyName; $("copyName").hidden = !S.copyOn;
     $("portraitFilm").checked = S.portraitFilm;
+    $("allFilm").checked = !!S.allFilm;
     const mo = document.querySelector(`input[name=mono][value="${S.mono}"]`) || document.querySelector("input[name=mono]");
     mo.checked = true;
-    $("bodyBox").hidden = S.menu !== "f2";
+    updateFilmBox();
     $("menuDesc").innerHTML = (MENU_LIST.find(x => x[0] === S.menu) || [])[3] || "";
     updateDateBox();
   }
@@ -57,9 +57,17 @@
     return new Date(y, m - 1, d);
   }
   // 필름 방식은 라이트룸이 스캔/가져온 날을 촬영일로 넣으므로 항상 직접 고른 날짜를 쓴다 (Mac 과 같음)
-  const isFilm = () => S.menu[0] === "f";
-  const dateOf = it => isFilm() ? manualDate() : ((it && it.info.date) || manualDate());
-  const bodyName = () => S.bodyCustom.trim() || S.body;
+  // 디지털 메뉴인데 필름 스캔으로 보이는 사진 (사진기 노출 정보가 없음). 판단 규칙은 Mac 버전과 같게.
+  const looksFilm = info => !(info.ex && (info.ex.exposure || info.ex.fnumber));
+  const asFilm = it => !!it && (!!S.allFilm || it.film);
+  const filmItems = () => items.filter(it => asFilm(it) && !it.info.stamped);
+  const skipAll = () => !!S.filmSkip && !S.allFilm;          // 자동으로 필름이라 본 사진 건너뛰기
+  const skipped = it => asFilm(it) && skipAll();
+  // 필름은 라이트룸이 스캔/가져온 날을 촬영일로 넣으므로 항상 직접 고른 날짜를 쓴다 (Mac 과 같음)
+  const dateOf = it => asFilm(it) ? manualDate() : ((it && it.info.date) || manualDate());
+  const bodyName = () => S.bodyCustom.trim() || (S.body === NOBODY ? "" : S.body);
+  // 이 사진에 쓸 메뉴: 섞인 필름 사진은 바디가 있으면 필름 2, 없으면 필름 1 모양
+  const menuFor = it => asFilm(it) ? (bodyName() ? "f2" : "f1") : S.menu;
   const copyrightFor = d => S.copyOn ? DS.copyrightText(S.copyName.trim() || "jjwfly", d.getFullYear()) : "";
 
   function renderThumbs() {
@@ -72,30 +80,49 @@
       const img = document.createElement("img");
       img.src = it.url; img.alt = "";
       const s = document.createElement("span");
-      s.textContent = it.info.stamped ? "이미 찍힘" : fmt(it.info.date);
-      if (!it.info.date || it.info.stamped) s.className = "miss";
+      const film = asFilm(it);
+      s.textContent = it.info.stamped ? "이미 찍힘" : film ? (skipAll() ? "건너뜀" : "필름") : fmt(it.info.date);
+      if (!it.info.date || it.info.stamped || film) s.className = "miss";
       b.append(img, s);
       b.addEventListener("click", () => { current = i; renderThumbs(); preview(); });
       t.append(b);
     });
     $("clear").hidden = !items.length;
+    updateFilmBox();
+  }
+
+  function updateFilmBox() {
+    const fi = filmItems();
+    $("filmBox").hidden = !fi.length;
+    $("filmSkip").checked = !!S.filmSkip;
+    $("filmSkip").closest("label").hidden = !!S.allFilm;
+    if (fi.length) {
+      const names = fi.slice(0, 4).map(it => it.file.name).join(", ") + (fi.length > 4 ? ` 외 ${fi.length - 4}장` : "");
+      $("filmMsg").textContent = S.allFilm
+        ? `모든 사진(${fi.length}장)을 필름으로 찍습니다. 아래에서 필름 바디와 날짜를 고르십시오.`
+        : fi.length === items.filter(it => !it.info.stamped).length
+          ? `고른 사진 ${fi.length}장이 모두 필름 스캔으로 보입니다 (사진기 정보가 없음). 아래에서 필름 바디와 날짜를 고르십시오.`
+          : `${fi.length}장은 사진기 정보(셔터속도, F값)가 없어 필름 스캔으로 보입니다: ${names}. 이 사진들만 아래에서 고른 필름 바디와 날짜로 찍고, 나머지는 위 방식으로 찍습니다.`;
+    }
+    $("bodyBox").hidden = !(fi.length && !skipAll());
     updateDateBox();
   }
 
   function updateDateBox() {
-    const missing = items.filter(it => !it.info.date).length;
-    $("dateBox").hidden = !(missing || (isFilm() && items.length));
-    $("dateMsg").textContent = isFilm()
-      ? "필름 스캔은 사진 안의 날짜가 스캔하거나 가져온 날일 수 있어서, 찍을 날짜를 직접 고르십시오. 고른 날짜가 모든 사진에 찍힙니다."
-      : (missing ? `${missing}장은 사진 안에 촬영 날짜가 없습니다 (필름 스캔 등). 찍을 날짜를 고르십시오.` : "");
+    const missing = items.filter(it => !it.info.date && !asFilm(it)).length;
+    const film = filmItems().length && !skipAll();
+    $("dateBox").hidden = !(missing || film);
+    $("dateMsg").textContent = film
+      ? "필름 스캔은 사진 안의 날짜가 스캔하거나 가져온 날일 수 있어서, 찍을 날짜를 직접 고르십시오. 고른 날짜가 필름 사진에 모두 찍힙니다."
+      : (missing ? `${missing}장은 사진 안에 촬영 날짜가 없습니다. 찍을 날짜를 고르십시오.` : "");
     updateGo();
   }
 
   function updateGo() {
     const go = $("go");
-    const todo = items.filter(it => !it.info.stamped);
+    const todo = items.filter(it => !it.info.stamped && !skipped(it));
     if (!items.length) { go.disabled = true; go.textContent = "사진을 먼저 고르십시오"; return; }
-    if ((isFilm() || todo.some(it => !it.info.date)) && !manualDate()) { go.disabled = true; go.textContent = "촬영 날짜를 고르십시오"; return; }
+    if (todo.some(it => asFilm(it) || !it.info.date) && !manualDate()) { go.disabled = true; go.textContent = "촬영 날짜를 고르십시오"; return; }
     if (!todo.length) { go.disabled = true; go.textContent = "이미 날짜가 찍힌 사진입니다"; return; }
     go.disabled = false;
     go.textContent = `${todo.length}장 날짜 찍기`;
@@ -136,13 +163,14 @@
       ex = it.info.ex; date = dateOf(it) || new Date();
       $("pvNote").textContent = it.info.stamped
         ? "이 사진은 이미 날짜가 찍혀 있어 건너뜁니다."
+        : skipped(it) ? "필름으로 보이는 사진이라 건너뜁니다 (건너뛰기를 끄면 찍습니다)."
         : (dateOf(it) ? `${it.file.name} · 미리보기 (실제 파일은 원래 해상도로 찍습니다)` : `${it.file.name} · 날짜를 아직 고르지 않아 오늘 날짜로 미리 보여 드립니다`);
     }
     $("frame").classList.toggle("tall", h > w);
     const data = ctx.getImageData(0, 0, w, h);
     const view = DS.makeView(data.data, w, h, 1, S.portraitFilm);
     const dc = DS.dateColors(view, S.mono);
-    DS.stamp(view, DS.buildLines(ex, date, S.menu, bodyName()), copyrightFor(date), dc);
+    if (!it || !skipped(it)) DS.stamp(view, DS.buildLines(ex, date, it ? menuFor(it) : S.menu, bodyName()), copyrightFor(date), dc);
     ctx.putImageData(data, 0, 0);
     $("monoMsg").textContent = S.mono !== "auto" ? "" : (dc.mono ? "이 사진은 흑백으로 인식해서 날짜를 흰빛 회색으로 찍습니다." : "이 사진은 컬러로 인식해서 날짜를 주황색으로 찍습니다.");
   }
@@ -174,7 +202,7 @@
       px = await pixelsFromCanvas(it);
     }
     const view = DS.makeView(px.data, px.width, px.height, px.orientation, S.portraitFilm);
-    DS.stamp(view, DS.buildLines(info.ex, date, S.menu, bodyName()), copyrightFor(date), DS.dateColors(view, S.mono));
+    DS.stamp(view, DS.buildLines(info.ex, date, menuFor(it), bodyName()), copyrightFor(date), DS.dateColors(view, S.mono));
     await tick();
     const enc = window["jpeg-js"].encode({ data: px.data, width: px.width, height: px.height }, 95).data;
     px = null;
@@ -239,7 +267,7 @@
 
   async function run(e) {
     e.preventDefault();
-    const todo = items.filter(it => !it.info.stamped);
+    const todo = items.filter(it => !it.info.stamped && !skipped(it));
     if (!todo.length) return;
     $("go").disabled = true;
     let done = 0, fail = 0;
@@ -271,9 +299,10 @@
       const bytes = new Uint8Array(await f.arrayBuffer());
       let info;
       try { info = JM.read(bytes); } catch (err) { info = { isJpeg: false, ex: {}, app2: [] }; }
-      items.push({ file: f, bytes, info, url: URL.createObjectURL(f) });
+      items.push({ file: f, bytes, info, url: URL.createObjectURL(f), film: looksFilm(info) });
     }
     e.target.value = "";
+    S.filmSkip = false;
     current = items.length - files.length;
     $("status").textContent = "";
     renderThumbs(); preview();
@@ -292,6 +321,8 @@
     else if (t.id === "copyOn") S.copyOn = t.checked;
     else if (t.id === "portraitFilm") S.portraitFilm = t.checked;
     else if (t.name === "mono") S.mono = t.value;
+    else if (t.id === "filmSkip") { S.filmSkip = t.checked; renderThumbs(); }
+    else if (t.id === "allFilm") { S.allFilm = t.checked; renderThumbs(); }
     else if (t.id === "manualDate") updateGo();
     save(); syncForm(); preview();
   });

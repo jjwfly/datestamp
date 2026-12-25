@@ -92,13 +92,16 @@ input[type=text],input[type=date]{font:inherit;font-size:16px;color:var(--ink);b
     </div>
 
     <fieldset>
-      <legend>방식 (디지털)</legend>
+      <legend>방식</legend>
       <div class="chips" id="dMenus"></div>
-    </fieldset>
-    <fieldset>
-      <legend>방식 (필름 스캔)</legend>
-      <div class="chips" id="fMenus"></div>
       <p class="desc" id="menuDesc"></p>
+      <p class="desc">필름 스캔은 자동으로 알아보고, 아래에서 필름 바디와 날짜를 따로 묻습니다.</p>
+    </fieldset>
+
+    <fieldset id="filmBox" hidden>
+      <legend>필름 스캔으로 보이는 사진</legend>
+      <p class="desc" id="filmMsg"></p>
+      <label class="tog"><span>이 사진들은 건너뛰기<small>디지털 사진인데 정보가 지워져 필름으로 잘못 보인 경우 켜십시오.</small></span><input type="checkbox" id="filmSkip"></label>
     </fieldset>
 
     <fieldset id="bodyBox" hidden>
@@ -123,6 +126,7 @@ input[type=text],input[type=date]{font:inherit;font-size:16px;color:var(--ink);b
       <legend>옵션</legend>
       <label class="tog"><span>저작권 표시<small>날짜 아래에 © 촬영연도 이름을 작게 찍습니다.</small></span><input type="checkbox" id="copyOn"></label>
       <input type="text" id="copyName" maxlength="24" placeholder="이름" aria-label="저작권 이름" hidden>
+      <label class="tog"><span>모든 사진을 필름으로 찍기<small>디지털 카메라로 필름을 찍어 스캔한 사진처럼, 필름인데 자동으로 알아보지 못할 때 켜십시오.</small></span><input type="checkbox" id="allFilm"></label>
       <label class="tog"><span>세로 사진 옆으로 눕히기<small>필름 카메라를 세로로 들고 찍은 것처럼 오른쪽 위에 눕혀 찍습니다.</small></span><input type="checkbox" id="portraitFilm"></label>
     </fieldset>
 
